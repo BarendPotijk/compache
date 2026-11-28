@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from array import array
 from collections import Counter
 from dataclasses import dataclass, field
+from operator import itemgetter
 from typing import Any, Iterable, Iterator
 
 __all__ = [
@@ -168,6 +170,188 @@ def changed(before: tuple, now: tuple) -> int | None:
         if was != is_:
             return max(0, k - 1)
     return None
+
+
+# -- what the provider's cache goes by ---------------------------------------------
+
+# What says where to cache up to. It moves on with the conversation, and is no part of what is cached.
+_MARKS = ("cache_control", "prompt_cache_breakpoint")
+# What is set for a request beside its model that its provider's cache goes by, as OpenAI names them.
+# How much it may answer, whether it streams and how it samples are no part of what is cached.
+_CHAT_SETTINGS = (
+    "prompt_cache_key",
+    "service_tier",
+    "parallel_tool_calls",
+    "response_format",
+    "reasoning_effort",
+    "reasoning",
+    "verbosity",
+)
+_RESPONSES_SETTINGS = (
+    "prompt_cache_key",
+    "service_tier",
+    "parallel_tool_calls",
+    "text",
+)
+
+
+def _read(piece: Any) -> Any:
+    """A piece of a request as a provider's cache reads it: without marks, also on the pieces it holds."""
+    if not isinstance(piece, dict):
+        return piece
+    held = piece.get("content")
+    if isinstance(held, list):
+        bare = {k: v for k, v in piece.items() if k not in _MARKS}
+        return {**bare, "content": [_read(inner) for inner in held]}
+    if "cache_control" in piece or "prompt_cache_breakpoint" in piece:
+        return {k: v for k, v in piece.items() if k not in _MARKS}
+    return piece
+
+
+def _content(content: Any) -> Any:
+    """Content as a cache reads it: a string is the one text it holds."""
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    return [_read(b) for b in content] if isinstance(content, list) else content
+
+
+def _marked(piece: Any) -> bool:
+    """Whether a piece, or one that it holds, says to cache up to it."""
+    if not isinstance(piece, dict):
+        return False
+    held = piece.get("content")
+    return "cache_control" in piece or (
+        isinstance(held, list)
+        and any(isinstance(inner, dict) and "cache_control" in inner for inner in held)
+    )
+
+
+def _leading(said: list) -> int:
+    """How many pieces at the start of what is said only instruct: they open the request."""
+    return next((at for at, piece in enumerate(said) if not piece[2]), len(said))
+
+
+def _told(value: Any) -> int:
+    """A hash that tells one JSON value from another, its keys in the order they stand in.
+
+    A cache goes by the bytes of a request, so the same keys in another order are another request.
+    """
+    kind = type(value)
+    if kind is str:
+        return hash(value)
+    if kind is dict:
+        try:
+            # Most pieces hold nothing but words and numbers, and are hashed at once.
+            return hash(tuple(value.items()))
+        except TypeError:
+            return hash(tuple([(key, _told(inner)) for key, inner in value.items()]))
+    if kind is list or kind is tuple:
+        return hash(tuple([_told(inner) for inner in value]))
+    try:
+        return hash((kind.__name__, value))
+    except TypeError:
+        return hash(repr(value))
+
+
+@dataclass(frozen=True)
+class Prefix:
+    """A request as the provider's cache reads it: a running hash after each of its pieces.
+
+    The pieces come in the order a cache goes by: what is set for the request, its tools, its
+    instructions, then the conversation piece by piece. A change in one piece changes every hash
+    from there on, so two requests read the same cache entry as far as their hashes agree. The
+    hashes hold within one process, which is all they are compared in.
+    """
+
+    hashes: Any
+    # How many pieces there are up to and including its settings, its tools and its instructions.
+    opens: tuple
+    # How many pieces the provider holds for the request that comes next: up to the last cache
+    # mark, or where it needs none, all but what stands at the end for this request only.
+    kept: int
+
+    @property
+    def conversation(self) -> bool:
+        """Whether any of the conversation is among what the provider holds, beside what opens it."""
+        return self.kept > self.opens[-1]
+
+    def begins_with(self, before: Prefix) -> bool:
+        """Whether this request begins with all that `before` left in the provider's cache."""
+        at = before.kept - 1
+        if at < 0:
+            return True
+        return at < len(self.hashes) and self.hashes[at] == before.hashes[at]
+
+    def shared(self, other: Prefix) -> int:
+        """How many pieces two requests begin with in common."""
+        low, high = 0, min(len(self.hashes), len(other.hashes))
+        while low < high:
+            middle = (low + high + 1) // 2
+            if self.hashes[middle - 1] == other.hashes[middle - 1]:
+                low = middle
+            else:
+                high = middle - 1
+        return low
+
+    def parted(self, before: Prefix) -> str:
+        """What of this request is the first thing to differ from the one before it, in words."""
+        at = self.shared(before)
+        names = ("the model or what is set for it", "the tools", "the instructions")
+        # A tool more or less moves everything behind it: it is the tools that changed.
+        ends = zip(names, self.opens, before.opens)
+        return next(
+            (name for name, mine, theirs in ends if at < max(mine, theirs)),
+            "an earlier message",
+        )
+
+    def opened(self) -> list:
+        """What opens it, as hashes, the most telling first: all of it, without its instructions, its settings alone."""
+        return [self.hashes[end - 1] for end in reversed(self.opens)]
+
+
+def prefix(
+    dialect,
+    body: dict,
+    model: str | None = None,
+    tail: int = 0,
+    known: dict | None = None,
+) -> Prefix:
+    """A request as the provider's cache reads it.
+
+    `model` is what it is asked of where the request does not say. `tail` pieces at its end stand
+    there for this request only, as a note that is asked does. `known` takes the hash of each
+    piece by the object it was read from, and gives it back the next time: a request is read
+    twice, as the application wrote it and as it goes out, and the two share most of their pieces.
+    """
+    settings, tools, said, instructions, told = dialect.cached(body, model)
+    pieces = [(None, settings, False)]
+    pieces += [(tool, _read(tool), False) for tool in tools]
+    opens = (1, len(pieces), len(pieces) + instructions)
+    pieces += said
+    before = known or {}
+    hashes, each, running = array("q"), [], 0
+    marked, spoken = 0, opens[-1]
+    for at, (source, value, aside) in enumerate(pieces, 1):
+        piece = before.get(id(source))
+        if piece is None:
+            piece = _told(value)
+        each.append(piece)
+        running = hash((running, piece))
+        hashes.append(running)
+        if told and _marked(source):
+            marked = at
+        if not aside and at > spoken:
+            spoken = at
+    if known is not None and not known:
+        known.update(zip(map(id, map(itemgetter(0), pieces)), each))
+        # What is set for a request is read anew each time. And an object that is kept stays
+        # what its number says.
+        del known[id(None)]
+        known["pieces"] = pieces
+    # A provider that is told what to cache holds a request up to its last mark. One mark for the
+    # whole request stands on its last piece, and so does ours where an application set none.
+    kept = marked if marked and "cache_control" not in body else spoken
+    return Prefix(hashes, opens, max(0, min(kept, len(pieces) - tail)))
 
 
 def get(body: Any, path: tuple) -> Any:
@@ -627,6 +811,32 @@ class OpenAIChat:
     @staticmethod
     def tool_names(body: dict) -> set:
         return {(t.get("function") or {}).get("name") for t in body.get("tools") or ()}
+
+    @staticmethod
+    def cached(body: dict, model: str | None = None) -> tuple:
+        """What a cache goes by, in its order: what is set, the tools, then what is said.
+
+        What is said comes as one piece to a message: what it was read from, how a cache reads
+        it, and whether it only instructs. Then how many of those pieces are the instructions
+        that open the request, and whether the provider has to be told what to cache.
+        """
+        named = body.get("model") or model
+        settings = [named, *(body.get(key) for key in _CHAT_SETTINGS)]
+        told = "claude" in str(named) or "anthropic" in str(named)
+        if told:
+            # Claude reads its conversation anew where the choice of tools changes.
+            settings.append(body.get("tool_choice"))
+        said = [
+            (
+                message,
+                {**_read(message), "content": _content(message.get("content"))}
+                if isinstance(message, dict)
+                else message,
+                instructs(message),
+            )
+            for message in body.get("messages") or ()
+        ]
+        return settings, body.get("tools") or (), said, _leading(said), told
 
     @staticmethod
     def _mark_last(body: dict, mark: dict) -> dict:
@@ -1123,6 +1333,47 @@ class Anthropic:
     @staticmethod
     def tool_names(body: dict) -> set:
         return {t.get("name") for t in body.get("tools") or ()}
+
+    @staticmethod
+    def cached(body: dict, model: str | None = None) -> tuple:
+        """What the cache goes by: what is set, the tools, the instructions and the conversation block by block."""
+        config = body.get("output_config")
+        config = config if isinstance(config, dict) else {}
+        settings = [
+            body.get("model") or model,
+            *(body.get(key) for key in ("thinking", "speed", "tool_choice")),
+            *(config.get(key) for key in ("effort", "format")),
+        ]
+        system = body.get("system")
+        if isinstance(system, str):
+            system = [{"type": "text", "text": system}] if system else []
+        system = [
+            b
+            for b in system or ()
+            if not (isinstance(b, dict) and str(b.get("text")).startswith(_BILLING))
+        ]
+        # A tool that is only loaded once it is asked for is not in what the model reads yet.
+        tools = [
+            t
+            for t in body.get("tools") or ()
+            if not (isinstance(t, dict) and t.get("defer_loading"))
+        ]
+        said: list = [(block, _read(block), True) for block in system]
+        for message in body.get("messages") or ():
+            if not isinstance(message, dict):
+                said.append((message, message, False))
+                continue
+            role, content = message.get("role"), message.get("content")
+            aside = instructs(message)
+            if isinstance(content, list):
+                said += [(block, [role, _read(block)], aside) for block in content]
+            elif isinstance(content, str):
+                # A string is the one text block it holds.
+                text = {"type": "text", "text": content}
+                said.append((message, [role, text], aside))
+            else:
+                said.append((message, [role, content], aside))
+        return settings, tools, said, len(system), True
 
     @staticmethod
     def _blocks(content: Any) -> list:
@@ -1666,6 +1917,20 @@ class OpenAIResponses:
         return {t.get("name") for t in body.get("tools") or ()}
 
     @classmethod
+    def cached(cls, body: dict, model: str | None = None) -> tuple:
+        """What the cache goes by: what is set, the tools, the instructions and the conversation item by item."""
+        reasoning = body.get("reasoning")
+        settings = [
+            body.get("model") or model,
+            *(body.get(key) for key in _RESPONSES_SETTINGS),
+            reasoning.get("effort") if isinstance(reasoning, dict) else reasoning,
+        ]
+        instructions = body.get("instructions")
+        said = [(instructions, instructions, True)] if instructions else []
+        said += [(item, _read(item), instructs(item)) for item in cls._items(body)]
+        return settings, body.get("tools") or (), said, _leading(said), False
+
+    @classmethod
     def with_note(cls, body: dict, text: str) -> dict:
         return {**body, "input": [*cls._items(body), {"role": "user", "content": text}]}
 
@@ -2111,6 +2376,24 @@ class Gemini:
             or t.get("function_declarations")
             or ()
         }
+
+    @staticmethod
+    def cached(body: dict, model: str | None = None) -> tuple:
+        """What the cache goes by: what is set, the tools, the instructions and the conversation part by part."""
+        settings = [
+            model,
+            body.get("cachedContent") or body.get("cached_content"),
+            body.get("toolConfig") or body.get("tool_config"),
+        ]
+        instruction = body.get("systemInstruction") or body.get("system_instruction")
+        said: list = [(instruction, instruction, True)] if instruction else []
+        for content in body.get("contents") or ():
+            parts = content.get("parts") if isinstance(content, dict) else None
+            if isinstance(parts, list):
+                said += [(part, [content.get("role"), part], False) for part in parts]
+            else:
+                said.append((content, content, False))
+        return settings, body.get("tools") or (), said, int(bool(instruction)), False
 
     @staticmethod
     def text_value(path: tuple, text: str) -> Any:

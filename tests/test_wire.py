@@ -877,5 +877,238 @@ class ReplyTests(unittest.TestCase):
         )
 
 
+# Where the conversation of each API's request is kept, to make one that goes on from another.
+SAID = {
+    "/v1/chat/completions": "messages",
+    "/v1/messages": "messages",
+    "/v1/responses": "input",
+    "/v1beta/models/gemini-2.5-flash-lite:generateContent": "contents",
+}
+
+
+def hashed(path, body, **more):
+    return wire.prefix(wire.dialect_for(path), body, wire.model_of(path), **more)
+
+
+class PrefixTests(unittest.TestCase):
+    """A request as the provider's cache reads it: what a request after it has to begin with."""
+
+    def test_a_request_that_goes_on_begins_with_all_that_the_one_before_left(self):
+        for path, body in BODIES.items():
+            with self.subTest(path=path):
+                key = SAID[path]
+                before = hashed(path, {**body, key: body[key][:-2]})
+                now = hashed(path, body)
+                self.assertTrue(now.begins_with(before))
+                self.assertFalse(before.begins_with(now))
+                self.assertEqual(now.shared(before), len(before.hashes))
+                self.assertEqual(now.opened(), before.opened())
+                # One word of the first thing said is another conversation from there on.
+                at = next(i for i, m in enumerate(body[key]) if m["role"] == "user")
+                first = body[key][at]
+                piece = "parts" if key == "contents" else "content"
+                said = first[piece]
+                other = (
+                    [{"text": "How long is the guarantee?"}]
+                    if piece == "parts"
+                    else "How long is the guarantee?"
+                )
+                self.assertNotEqual(said, other)
+                rest = [*body[key][:at], {**first, piece: other}, *body[key][at + 1 :]]
+                changed = hashed(path, {**body, key: rest})
+                self.assertFalse(changed.begins_with(before))
+                self.assertEqual(changed.parted(before), "an earlier message")
+                self.assertEqual(changed.opened(), before.opened())
+
+    def test_what_opens_a_request_is_told_apart(self):
+        before = hashed("/v1/messages", {**CLAUDE, "messages": CLAUDE["messages"][:1]})
+        for change, what in (
+            ({"model": "claude-haiku-5-5"}, "the model or what is set for it"),
+            ({"thinking": {"type": "adaptive"}}, "the model or what is set for it"),
+            ({"tool_choice": {"type": "none"}}, "the model or what is set for it"),
+            ({"output_config": {"effort": "low"}}, "the model or what is set for it"),
+            ({"tools": [{"name": "search", "input_schema": {}}]}, "the tools"),
+            ({"tools": [*CLAUDE["tools"], {"name": "more"}]}, "the tools"),
+            ({"tools": []}, "the tools"),
+            ({"system": "Answer from the documents!"}, "the instructions"),
+            (
+                {"system": [*CLAUDE["system"], {"type": "text", "text": "Briefly."}]},
+                "the instructions",
+            ),
+        ):
+            with self.subTest(change=change):
+                now = hashed("/v1/messages", {**CLAUDE, **change})
+                self.assertFalse(now.begins_with(before))
+                self.assertEqual(now.parted(before), what)
+        # The hashes of what opens it: all of it, without the instructions, the settings alone.
+        other = hashed("/v1/messages", {**CLAUDE, "system": "Something else."})
+        self.assertNotEqual(other.opened()[0], before.opened()[0])
+        self.assertEqual(other.opened()[1:], before.opened()[1:])
+        # Messages that only instruct open a request as instructions do.
+        system = {"role": "system", "content": "Answer from the documents, briefly."}
+        briefly = {**CHAT, "messages": [system, *CHAT["messages"][1:]]}
+        briefly = hashed("/v1/chat/completions", briefly)
+        self.assertEqual(
+            briefly.parted(hashed("/v1/chat/completions", CHAT)), "the instructions"
+        )
+        for path, change in (
+            ("/v1/chat/completions", {"response_format": {"type": "json_object"}}),
+            ("/v1/chat/completions", {"prompt_cache_key": "another"}),
+            ("/v1/responses", {"reasoning": {"effort": "high"}}),
+            ("/v1/responses", {"instructions": "Answer briefly."}),
+            ("/v1/responses", {"text": {"verbosity": "low"}}),
+            (list(BODIES)[3], {"cachedContent": "cachedContents/1"}),
+            (list(BODIES)[3], {"systemInstruction": {"parts": [{"text": "Briefly."}]}}),
+        ):
+            with self.subTest(path=path, change=change):
+                body = BODIES[path]
+                self.assertFalse(
+                    hashed(path, {**body, **change}).begins_with(hashed(path, body))
+                )
+
+    def test_what_a_cache_does_not_go_by_is_no_change(self):
+        before = hashed("/v1/messages", CLAUDE)
+        mark = {"type": "ephemeral", "ttl": "1h"}
+        marked = copy.deepcopy(CLAUDE)
+        marked["system"][0]["cache_control"] = mark
+        marked["tools"][0]["cache_control"] = mark
+        marked["messages"][2]["content"][0]["cache_control"] = mark
+        marked["messages"][0]["content"] = [
+            {"type": "text", "text": CLAUDE["messages"][0]["content"]}
+        ]
+        marked["system"] = [
+            {
+                "type": "text",
+                "text": "x-anthropic-billing-header: cc_version=2.1; cch=0a1;",
+            },
+            *marked["system"],
+        ]
+        marked["tools"].append(
+            {"name": "later", "input_schema": {}, "defer_loading": True}
+        )
+        marked.update(
+            max_tokens=1, stream=True, metadata={"user_id": "u"}, temperature=0
+        )
+        now = hashed("/v1/messages", marked)
+        self.assertEqual(list(now.hashes), list(before.hashes))
+        self.assertEqual(now.opens, before.opens)
+        # The same keys in another order are another request to a cache.
+        ordered = copy.deepcopy(CLAUDE)
+        ordered["messages"][1]["content"][2]["input"] = {"query": "a", "limit": 3}
+        swapped = copy.deepcopy(CLAUDE)
+        swapped["messages"][1]["content"][2]["input"] = {"limit": 3, "query": "a"}
+        self.assertFalse(
+            hashed("/v1/messages", swapped).begins_with(hashed("/v1/messages", ordered))
+        )
+        # A word, a number, a list and an object that say the same are four things.
+        told = [wire._told(value) for value in ("1", 1, None, [1], ["1"], {"a": "1"})]
+        self.assertEqual(len(set(told)), len(told))
+        chat = copy.deepcopy(CHAT)
+        chat["messages"][1]["content"] = [
+            {
+                "type": "text",
+                "text": CHAT["messages"][1]["content"],
+                "prompt_cache_breakpoint": {"mode": "explicit"},
+            }
+        ]
+        self.assertEqual(
+            list(hashed("/v1/chat/completions", {**chat, "max_tokens": 1}).hashes),
+            list(hashed("/v1/chat/completions", CHAT).hashes),
+        )
+
+    def test_what_the_provider_holds_ends_at_the_last_mark_where_it_has_to_be_told(
+        self,
+    ):
+        mark = {"type": "ephemeral"}
+        plain = hashed("/v1/messages", CLAUDE)
+        # Without a mark of the application's, ours will stand at the end: all of it.
+        self.assertEqual(plain.kept, len(plain.hashes))
+        ahead = copy.deepcopy(CLAUDE)
+        ahead["system"][0]["cache_control"] = mark
+        ahead = hashed("/v1/messages", ahead)
+        self.assertEqual(ahead.kept, ahead.opens[-1])
+        self.assertFalse(ahead.conversation)
+        self.assertTrue(plain.conversation)
+        # What is rewritten behind the last mark is not in the cache, and so no change to it.
+        rewritten = {
+            **CLAUDE,
+            "messages": [{"role": "user", "content": "Something else."}],
+        }
+        self.assertTrue(hashed("/v1/messages", rewritten).begins_with(ahead))
+        self.assertFalse(hashed("/v1/messages", rewritten).begins_with(plain))
+        inside = copy.deepcopy(CLAUDE)
+        inside["messages"][2]["content"][0]["cache_control"] = mark
+        inside = hashed("/v1/messages", inside)
+        self.assertEqual(inside.kept, inside.opens[-1] + 5)
+        # One mark for the whole request stands on its last piece, whatever else is marked.
+        whole = copy.deepcopy(CLAUDE)
+        whole["system"][0]["cache_control"] = mark
+        whole = hashed("/v1/messages", {**whole, "cache_control": mark})
+        self.assertEqual(whole.kept, len(whole.hashes))
+        # A provider that caches by itself holds all of it, whatever is marked.
+        chat = copy.deepcopy(CHAT)
+        chat["messages"][0]["content"] = [
+            {"type": "text", "text": "Answer.", "cache_control": mark}
+        ]
+        alone = hashed("/v1/chat/completions", chat)
+        self.assertEqual(alone.kept, len(alone.hashes))
+        claude = hashed("/v1/chat/completions", {**chat, "model": "claude-sonnet-5-5"})
+        self.assertEqual(claude.kept, claude.opens[-1])
+        self.assertFalse(claude.conversation)
+
+    def test_what_stands_at_the_end_for_one_request_only_does_not_have_to_come_again(
+        self,
+    ):
+        for path, body in BODIES.items():
+            with self.subTest(path=path):
+                dialect = wire.dialect_for(path)
+                noted = dialect.with_note(body, "Which parts did you need?")
+                plain, asked = hashed(path, body), hashed(path, noted, tail=1)
+                self.assertEqual(len(asked.hashes), len(plain.hashes) + 1)
+                self.assertEqual(asked.kept, plain.kept)
+                follow = dialect.follow_up(
+                    body, "They are handled in ten days.", ".", 1
+                )
+                self.assertTrue(hashed(path, follow).begins_with(asked))
+                self.assertTrue(hashed(path, dialect.again(body, 1)).begins_with(asked))
+        # An instruction at the end may be there for this request only, and so may a list of ours.
+        listed = wire.OpenAIResponses.with_cleared(RESPONSES, "Cleared: ctx:1")
+        listed = hashed("/v1/responses", listed)
+        self.assertEqual(listed.kept, len(listed.hashes) - 1)
+        later = {
+            **CLAUDE,
+            "messages": [
+                *CLAUDE["messages"],
+                {"role": "system", "content": "Be brief."},
+            ],
+        }
+        later = hashed("/v1/messages", later)
+        self.assertEqual(later.kept, len(later.hashes) - 1)
+        # What opens a request is held whatever follows it.
+        opening = {**CHAT, "messages": CHAT["messages"][:1]}
+        opening = hashed("/v1/chat/completions", opening)
+        self.assertEqual((opening.kept, opening.opens), (3, (1, 2, 3)))
+
+    def test_a_request_read_twice_hashes_each_piece_once(self):
+        known: dict = {}
+        first = hashed("/v1/messages", CLAUDE, known=known)
+        marked = wire.Anthropic.with_cache_mark(CLAUDE)
+        seen = []
+        told = wire._told
+
+        def counting(value):
+            seen.append(value)
+            return told(value)
+
+        wire._told = counting
+        try:
+            second = hashed("/v1/messages", marked, known=known)
+        finally:
+            wire._told = told
+        self.assertEqual(list(second.hashes), list(first.hashes))
+        # Its settings, and the one block that a mark made anew.
+        self.assertEqual(len([value for value in seen if isinstance(value, list)]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
