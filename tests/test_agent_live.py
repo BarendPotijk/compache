@@ -1828,6 +1828,152 @@ class ToolPingTests(unittest.TestCase):
                 app.call()
                 self.assertIsNotNone(live.next_ping_at(), "planned anew")
 
+    @staticmethod
+    def away(live, clock, model, seconds) -> int:
+        """Let time pass while a tool runs or nobody is there. Returns the pings that went out."""
+        sent, until = len(model.bodies), clock.at + seconds
+        for _ in range(10):
+            due = live.next_ping_at()
+            if due is None or due > until:
+                break
+            clock.at = max(clock.at, due)
+            live.tick()
+        clock.at = until
+        return len(model.bodies) - sent
+
+    def prompts(self, shape, kept=None, count=3, stream=False):
+        """Prompts whose second tool runs for five minutes, with 400 seconds between them.
+
+        Returns the pings that went out while each tool ran and after each answer, and the `Live`.
+        """
+        clock = Clock()
+        model = FakeModel(worker(1_000), clock=lambda: clock.at)
+        kept = kept or policy(rounds=None, ratio=None, tool_pings=1, user_pings=1)
+        live = compache.Live(kept, clock=clock)
+        app = Agent(live, shape(clock), model, thread="session", stream=stream)
+        tool, user = [], []
+        for n in range(count):
+            app.shape.ask(f"Task {n}")
+            for k in range(3):
+                _, calls = app.call()
+                if k == 1:
+                    tool.append(self.away(live, clock, model, 300))
+                clock.at += 4
+                app.made += 1
+                app.shape.answer([(call, result(app.made)) for call, _ in calls])
+            model.script = lambda request: {"text": "Done."}
+            app.call()
+            model.script = worker(1_000)
+            user.append(self.away(live, clock, model, 400))
+        return tool, user, live, model
+
+    def test_on_every_api_a_harness_that_only_adds_to_its_conversation_has_its_pings(
+        self,
+    ):
+        for shape in SHAPES:
+            for stream in (False, True):
+                with self.subTest(shape=shape.__name__, stream=stream):
+                    tool, user, live, _ = self.prompts(
+                        lambda clock: shape(), stream=stream
+                    )
+                    self.assertEqual((tool, user), ([1, 1, 1], [1, 1, 1]))
+                    self.assertEqual(live.stats["pings_held"], 0)
+
+    def test_a_harness_that_keeps_to_what_it_sent_has_all_its_pings(self):
+        class Steady(Claude):
+            """What differs from call to call here is nothing that a cache goes by."""
+
+            def __init__(self, clock):
+                super().__init__()
+                self.calls = 0
+
+            def body(self, stream):
+                self.calls += 1
+                body = super().body(stream)
+                mark = {"type": "ephemeral"}
+                body["system"] = [
+                    {
+                        "type": "text",
+                        "text": f"x-anthropic-billing-header: cch={self.calls:05x};",
+                    },
+                    {
+                        "type": "text",
+                        "text": "You are an agent.",
+                        "cache_control": mark,
+                    },
+                ]
+                late = {
+                    "name": f"late_{self.calls}",
+                    "input_schema": {"type": "object"},
+                }
+                body["tools"] = [*body["tools"], {**late, "defer_loading": True}]
+                body["metadata"] = {"user_id": f"request-{self.calls}"}
+                last = body["messages"][-1]
+                if isinstance(last["content"], list):
+                    blocks = [*last["content"]]
+                    blocks[-1] = {**blocks[-1], "cache_control": mark}
+                    body["messages"][-1] = {**last, "content": blocks}
+                return body
+
+        tool, user, live, _ = self.prompts(Steady)
+        self.assertEqual((tool, user), ([1, 1, 1], [1, 1, 1]))
+        self.assertEqual(live.stats["pings_held"], 0)
+
+    def test_what_changes_with_every_prompt_costs_the_pings_between_prompts_only(self):
+        class Timed(Claude):
+            """Its instructions say when the prompt came that it is working on."""
+
+            def __init__(self, clock):
+                super().__init__()
+                self.clock, self.stamp = clock, ""
+
+            def ask(self, text):
+                self.stamp = f"{self.clock.at:.0f}"
+                super().ask(text)
+
+            def body(self, stream):
+                said = f"You are an agent. It is {self.stamp}."
+                return {**super().body(stream), "system": said}
+
+        with self.assertLogs("compache", "WARNING") as logged:
+            tool, user, live, _ = self.prompts(Timed)
+        # While a prompt is worked on its requests begin as the one before, and a tool's wait is kept.
+        self.assertEqual(tool, [1, 1, 1])
+        # After its first answer nothing had shown how it returns.
+        self.assertEqual(user, [1, 0, 0])
+        self.assertEqual(live.stats["pings_held"], 2)
+        self.assertEqual(len(logged.output), 1)
+        self.assertIn("the instructions changed", logged.output[0])
+
+    def test_what_changes_with_every_request_gets_no_ping_at_all(self):
+        class Ticking(Claude):
+            """Its instructions say what time it is, to the second."""
+
+            def __init__(self, clock):
+                super().__init__()
+                self.clock = clock
+
+            def body(self, stream):
+                said = f"You are an agent. It is {self.clock.at:.0f}."
+                return {**super().body(stream), "system": said}
+
+        with self.assertLogs("compache", "WARNING"):
+            tool, user, live, model = self.prompts(Ticking)
+        self.assertEqual((tool, user), ([0, 0, 0], [0, 0, 0]))
+        self.assertEqual((live.stats["pings"], live.stats["pings_held"]), (0, 6))
+        self.assertEqual(live.stats["physical_calls"], len(model.bodies))
+
+    def test_what_compache_leaves_out_itself_holds_no_ping_back(self):
+        class Plain(Claude):
+            def __init__(self, clock):
+                super().__init__()
+
+        trimming = policy(rounds=1, ratio=0.0, tool_pings=1, user_pings=1)
+        tool, user, live, model = self.prompts(Plain, trimming)
+        self.assertTrue(any(noticed(body["messages"]) for body in model.bodies))
+        self.assertEqual((tool, user), ([1, 1, 1], [1, 1, 1]))
+        self.assertEqual(live.stats["pings_held"], 0)
+
     def test_after_an_answer_the_same_request_goes_out_once_more(self):
         """A further message would have the provider leave reasoning out, and miss its own cache."""
         clock = Clock()

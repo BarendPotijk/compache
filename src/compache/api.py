@@ -756,6 +756,12 @@ class Session:
         self._history: list[Source] = []
         self._run = 0
         self._pending = None
+        # What the latest answered turn opened with, and the one being answered, as hashes.
+        self._opened = self._opening = None
+        # Whether the latest turn opened with the instructions and tools of the turn before it: a
+        # cache is read only behind what opens a request. A host that sees the requests themselves
+        # knows more than their instructions and tools, and says here what it saw.
+        self.steady = True
 
     def copy(self) -> Session | None:
         """The session as it stands, for a conversation that branches. None where it cannot be copied."""
@@ -839,6 +845,8 @@ class Session:
         if not isinstance(question, str):
             raise ContractError("a question and every retrieved item need text")
         request = self._request(run, parts)
+        system_prompt = self.system_prompt if system_prompt is None else system_prompt
+        tools = self.tools if tools is None else tools
         more = {}
         if uncertain and not self.policy.agentic:
             compiled = self.policy._compiled
@@ -852,13 +860,15 @@ class Session:
         plan = self._engine.prepare(
             request,
             started_at=time.time() if at is None else at,
-            system_prompt=self.system_prompt
-            if system_prompt is None
-            else system_prompt,
-            tools=self.tools if tools is None else tools,
+            system_prompt=system_prompt,
+            tools=tools,
             **more,
         )
         self._pending = (request, tuple(parts))
+        # In the order they stand in: a cache goes by the bytes of what opens a request.
+        opens = json.dumps([system_prompt, tools], ensure_ascii=False, default=str)
+        self._opening = hash(opens)
+        self.steady = self._opened in (None, self._opening)
         view = plan.view
         return Turn(
             view.parts,
@@ -1014,6 +1024,7 @@ class Session:
         last_usage=None,
         cited_part_ids=(),
         place=None,
+        changed: bool = False,
     ):
         """Record the answer to `turn`. Returns when the next ping is due, if one is.
 
@@ -1024,7 +1035,9 @@ class Session:
         several calls, `usage` is that of the first and `last_usage` that of
         the last: the first shows what the turn found cached, the last what it
         leaves there. If the host records which visible retrievals the answer
-        cited, pass their part IDs.
+        cited, pass their part IDs. `changed` says that the application sent
+        something else than it had sent before: a cache that this turn did not
+        read is then its own doing, and no sign that the cache has stopped hitting.
         """
         if self._pending is None or self._pending[0] is not turn.plan.request:
             raise ContractError("no prepared turn to complete")
@@ -1075,6 +1088,8 @@ class Session:
             cached = turn.tokens // spec.cache_block_tokens * spec.cache_block_tokens
             cacheable = spec.cache_ttl_seconds > 0 and cached >= spec.cache_min_tokens
             counters = {"reusable_input_tokens": cached if cacheable else 0}
+        if changed and not self.policy.agentic:
+            counters["intentional_change"] = True
         self._engine.complete(
             turn.plan,
             source,
@@ -1083,6 +1098,7 @@ class Session:
         )
         self._history.extend((*parts, source))
         self._run, self._pending = request.run_index, None
+        self._opened = self._opening
         return self.next_ping_at
 
     @property
@@ -1093,8 +1109,12 @@ class Session:
     def ping(self, *, at=None) -> Turn | None:
         """The request to send as a keep-warm ping, or None when it is no longer worth sending.
 
-        Send it with the smallest output the provider allows, then call `ping_sent`.
+        Send it with the smallest output the provider allows, then call `ping_sent`. None also
+        between two turns of which the second came with other instructions or tools than the
+        first: what it left in the cache is then not known to be read by the turn after it.
         """
+        if self._pending is None and not self.steady:
+            return None
         if not self._run and not self.policy.agentic:
             return None
         view = self._engine.ping_view(
