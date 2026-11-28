@@ -49,7 +49,7 @@ If you want a coding agent to configure compache in an application, install the 
 | The cache has expired | They become a notice at once: everything has to be paid for again anyway |
 | What the model reasoned before | Goes with the results of its time. It is sent again with every call and takes as much room as they do. Claude only takes it back behind what it was made behind, so a cut takes all that stands behind it |
 | The model needs one after all | It calls `reopen`. The agent never sees the call, and what it fetched stays in view until it is old. Once it fetches the same again, or goes round with tools of its own for what it no longer sees, results stay twice as long in this conversation |
-| A tool takes longer than the cache lives | If the policy schedules a ping, a short-output request attempts to refresh the cached prefix |
+| A tool takes longer than the cache lives | If the policy schedules a ping, a short-output request refreshes the cached prefix, as long as the agent's requests begin as the one before them did |
 | Somebody is back after a break | Shared instructions and tools can still hit a longer-lived cache entry when the provider supports it and the policy selected that lifetime |
 
 How many rounds of results stay, when a cut pays, how many pings and which lifetimes are learned. A cut leaves a cache mark where the next one will begin, so the provider still reads what comes ahead of it.

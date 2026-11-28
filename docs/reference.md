@@ -57,6 +57,7 @@ Agent replays report `cost_per_1000_calls`. For either planner, read the normali
 |---|---|
 | `client.compache.stats["calls"]` | Model calls seen at the application boundary of the wrapped client. |
 | `client.compache.stats["physical_calls"]` | Dispatches made through the Compache transport, including refusals, retries, reopen calls, labeling calls and pings. |
+| `client.compache.stats["pings_held"]` | Keep-warm pings that fell due and were not sent, because the conversation's cache was not stable. |
 | `client.compache.tokens` | Aggregated input, cache-read, cache-write and output counts from receipts, plus an estimate of tokens left out. Cache reads and writes are portions of input. |
 | `compache stats RECORD` | Costs from recorded usage and known prices, using provider-reported cost when available for a priced model. Its full-history comparison is an estimate. |
 

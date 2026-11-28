@@ -24,6 +24,8 @@ A missing held-out percentage means the cohort had no observed historical depend
 
 Check the usage on the **first physical call of the returning turn**. Compare it with the prior turn's final receipt. A cache lifetime is a modeling assumption. Actual reuse depends on timing, the provider's minimum cacheable prefix, and whether the next request starts with the same model inputs. Compare the system prompt, tool definitions and order, and the history on both sends.
 
+With a policy that pings, compache hashes every request as the provider's cache reads it. It warns once when a request does not begin as the request before it did, and names what changed: the model or what is set for it, the tools, the instructions or an earlier message. `pings_held` counts the pings it held back for that.
+
 A ping is a separate model request with its own output, cost and receipt. For an application-managed session, acknowledge the ping with `session.ping_sent(..., usage=...)` and read `session.next_ping_at` again. A paid ping with little cache reuse can change the next decision. [Manage a ping timer](sessions.md#schedule-and-account-for-sends)
 
 ## I see more provider requests than user messages
