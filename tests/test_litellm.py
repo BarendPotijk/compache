@@ -284,6 +284,41 @@ class LiteLLMTests(unittest.TestCase):
                 self.assertGreater(sum(c.get("cost") or 0 for c in calls), 0)
                 self.assertEqual([row["run"] for row in labels], [1])
 
+    def test_calls_told_of_at_once_are_heard_in_the_order_they_came(self):
+        """LiteLLM runs its callbacks in several tasks. A conversation's calls are heard in order."""
+        callback = compache.litellm.Callback(record=self.folder())
+        heard = []
+
+        def observe(path, body, reply, **more):
+            if len(body["messages"]) == 1:
+                # The first call is the slow one to be heard, as a thread that starts late is.
+                time.sleep(0.05)
+            heard.append(len(body["messages"]))
+
+        callback.compache.observe = observe
+        reply = {"choices": [{"message": {"role": "assistant", "content": "Yes."}}]}
+        said = [{"role": "user", "content": "One?"}]
+
+        async def both():
+            await asyncio.gather(
+                *(
+                    callback.async_log_success_event(
+                        {
+                            "call_type": "acompletion",
+                            "model": "m",
+                            "messages": said * n,
+                        },
+                        reply,
+                        0.0,
+                        1.0,
+                    )
+                    for n in (1, 3, 5)
+                )
+            )
+
+        asyncio.run(both())
+        self.assertEqual(heard, [1, 3, 5])
+
     def test_the_callback_asks_notes_through_litellm_itself(self):
         def scripted(request):
             if NOTE_ASKED in request["last"]:
