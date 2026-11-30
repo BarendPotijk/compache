@@ -532,6 +532,9 @@ class _Conversation:
     judged: int = 0
     # Whether its application rewrote what its tools had returned, once it had sent it.
     rewrites: bool = False
+    # Whether its application asks its latest question in other words once it has the answer, as
+    # one that puts what it found into the question and keeps the question alone.
+    asks_anew: bool = False
 
 
 @dataclass
@@ -846,11 +849,23 @@ def _hashes(found: list) -> list[int]:
     return [hash(part.text) for part in found]
 
 
+def _answer(segment: _Segment) -> str:
+    """What a turn answered. An application keeps an answer that streamed in as many pieces as it likes."""
+    return "".join("".join(s.text.split()) for s in segment.outputs if s.text)
+
+
 def _link(chain: str, segment: _Segment) -> str:
-    # An application keeps an answer that streamed in as many pieces as it likes.
-    answer = "".join("".join(s.text.split()) for s in segment.outputs if s.text)
-    said = [segment.question, [s.text for s in segment.retrievals], answer]
+    said = [segment.question, [s.text for s in segment.retrievals], _answer(segment)]
     return hashlib.sha256((chain + json.dumps(said)).encode()).hexdigest()
+
+
+def _answers(segment: _Segment) -> bool:
+    """Whether a turn holds what its tools returned."""
+    return any(slot.answers for part in segment.retrievals for slot in part.slots)
+
+
+# What a ping adds where the request it follows ends on what comes again: no answer of its own.
+_ADDS_NOTHING = object()
 
 
 def _size(text: str) -> int:
@@ -964,6 +979,10 @@ class Live:
         # IDs need not be unique.
         self._by_base: OrderedDict[str, _Conversation] = OrderedDict()
         self._by_call: OrderedDict[str, list[_Conversation]] = OrderedDict()
+        # The turns answered here, by how their conversation stood before them and by what they
+        # answered, with the question they were asked: a request that holds one under another
+        # question was asked in other words since.
+        self._by_answer: OrderedDict[tuple, tuple] = OrderedDict()
         # The conversations that a keep-warm ping is planned for.
         self._warm: dict[int, _Conversation] = {}
         self._names: dict[str, int] = {}
@@ -1107,6 +1126,11 @@ class Live:
                 if earlier is not None:
                     # The same application, which may rewrite what its tools returned.
                     found.rewrites = earlier.rewrites
+                if done:
+                    known = self._by_answer.get((chains[-2], hash(_answer(turns[-2]))))
+                    if known is not None and known[1] != hash(turns[-2].question):
+                        # Its last turn was answered here, under another question.
+                        found.asks_anew = True
                 self._start(found, name, scan)
                 if thread:
                     # A named conversation is found again from its first call. An unnamed one only
@@ -1407,6 +1431,8 @@ class Live:
             for index in (self._by_base, self._latest):
                 for key in [k for k, c in index.items() if id(c) in gone]:
                     del index[key]
+            for key in [k for k, v in self._by_answer.items() if id(v[0]) in gone]:
+                del self._by_answer[key]
             for key in gone:
                 self._warm.pop(key, None)
 
@@ -1895,11 +1921,14 @@ class Live:
             self._stand_down(conversation, number, now)
         if conversation.session is None:
             body = plain = self._written(conversation, dialect, body)
-        marked, ours = plain, False
+        marked, ours, anew = plain, False, False
         if conversation.session is not None:
             told: dict = {}
             beside = self._beside(conversation, turns)
-            marked = dialect.with_cache_mark(plain, beside, told)
+            # Its next request asks this question in other words: what stands before it is what
+            # that sends again. While its tools run, the turn's requests send it as it is.
+            anew = conversation.asks_anew and not _answers(turns[-1])
+            marked = dialect.with_cache_mark(plain, beside, told, anew)
             # With a mark of ours at its end, the provider holds all of the conversation. One that
             # goes behind the application's own is no more than a chance: its request is held to
             # what those hold, as it would be without ours.
@@ -1910,7 +1939,11 @@ class Live:
         if send is not None and self._keeps_warm(conversation):
             try:
                 known = {}
-                wrote = wire.prefix(dialect, body, scan.model, known=known, ours=ours)
+                # Where a mark of ours stands before the question, the provider holds up to there.
+                held = dialect.before_question(body) if anew and ours else None
+                wrote = wire.prefix(
+                    dialect, held or body, scan.model, known=known, ours=ours
+                )
             except Exception:
                 # Without it nothing says that the cache holds, and no ping goes out.
                 logger.warning("compache: a request was not hashed", exc_info=True)
@@ -1952,14 +1985,11 @@ class Live:
         would be written for nothing.
         """
 
-        def answered(turn) -> bool:
-            return any(slot.answers for part in turn.retrievals for slot in part.slots)
-
-        if conversation.rewrites or not answered(turns[-1]):
+        if conversation.rewrites or not _answers(turns[-1]):
             return False
         if conversation.agentic or Live._keeps_warm(conversation):
             return True
-        return any(map(answered, turns[:-1]))
+        return any(map(_answers, turns[:-1]))
 
     # -- what reasoning is bound to ----------------------------------------------
 
@@ -3233,6 +3263,11 @@ class Live:
                 asked = call.dialect.schema(call.outgoing)
                 plain = call.dialect.with_schema(plain, asked) if asked else plain
             last = (call.dialect, plain, text, call.send)
+            before = getattr(call.dialect, "before_question", None)
+            head = before(plain) if conversation.asks_anew and before else None
+            if head is not None:
+                # What the next request sends again is what stands before this question.
+                last = (call.dialect, head, _ADDS_NOTHING, call.send)
         self._plan_pings(conversation, last)
         if call.apart and not self._notes_off:
             self.stats["asked"] += 1
@@ -3414,6 +3449,12 @@ class Live:
         if self.learner is not None:
             self.learner.heard(max(1, pending.calls))
         conversation.turns, conversation.pending = pending.index, None
+        with self._lock:
+            key = (conversation.chain, hash(_answer(segment)))
+            self._by_answer[key] = (conversation, hash(segment.question))
+            self._by_answer.move_to_end(key)
+            while len(self._by_answer) > self._limit:
+                self._by_answer.popitem(last=False)
         self._index(conversation, chain)
 
     def _write_turn(self, conversation, pending, segment, ended_at) -> None:
@@ -3520,6 +3561,8 @@ class Live:
         if answer is None:
             # Its tools still run, so nothing can follow: the same request goes out once more.
             body = dialect.again(plain, 1)
+        elif answer is _ADDS_NOTHING:
+            body = dialect.follow_up(plain, None, ".", 1)
         else:
             body = dialect.follow_up(plain, answer, ".", 1)
         if body is None:
