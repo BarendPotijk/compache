@@ -47,7 +47,7 @@ The winner is the cheapest policy the fit priced on your threads. Keeping everyt
 | A ping comes back | Its usage shows whether the cache was read. If so, the next ping is priced again. If not, pinging stops for that wait |
 | The model asks for an archived part | The reopen tool returns the original text from the session's history |
 
-A request that should have hit the cache and read nothing suspends pings for that conversation and records which part of the prefix changed.
+A request that should have hit the cache and read nothing suspends pings for that conversation and records which part of the prefix changed. In the request path, a miss that the application's own change explains costs the pings of that one wait only.
 
 ## In the request path
 
@@ -60,6 +60,7 @@ A request that should have hit the cache and read nothing suspends pings for tha
 | Decide | A new user message: the session decides as above. Another call of the same turn, as in a tool loop: the decision stands, and what the tools returned joins the turn |
 | Rewrite a copy | Archived parts get their notice, and from the first notice on the model has a `reopen` tool. A notice says that its part was read in full: where a model only finds a reference, it takes what it wrote from the part for made up. A part no larger than its notice stays. Tool calls, images, thinking blocks and anything unknown stay as they were |
 | Read the reply | The model's `reopen` calls are answered and the model asked again, inside a stream too. A model still fetching after three rounds, or saying nothing, gets the application's own request instead, and a conversation where that happens twice is left alone. Of a turn with several calls, the first call's usage says what the turn found cached and the last call's what it leaves |
+| Ping | Only on a stable cache. Every request is hashed as the provider's cache reads it: the model and what is set for it, the tools, the instructions, then the conversation block by block, without the cache marks. A ping goes out where the application's latest request began with all that its request before had left in the cache, and where the ping begins as that request went out. A tool loop and a user's return are told apart: an application may keep to what it sent within a turn and not from one turn to the next. Until a conversation has shown how it returns, it goes by the conversations that opened as it does, and where none has, its cache counts as holding. Where an application marks only its instructions or tools for the cache, the conversation is not in it, and no ping is sent. A ping that is held back is counted in `pings_held`, what changed is said once in the log, and pings are back with the first request that keeps to what was sent |
 
 ## Agents
 

@@ -24,6 +24,8 @@ A missing held-out percentage means the cohort had no observed historical depend
 
 Check the usage on the **first physical call of the returning turn**. Compare it with the prior turn's final receipt. A cache lifetime is a modeling assumption. Actual reuse depends on timing, the provider's minimum cacheable prefix, and whether the next request starts with the same model inputs. Compare the system prompt, tool definitions and order, and the history on both sends.
 
+With a policy that pings, compache hashes every request as the provider's cache reads it. It warns once when a request does not begin as the request before it did, and names what changed: the model or what is set for it, the tools, the instructions or an earlier message. `pings_held` counts the pings it held back for that.
+
 A ping is a separate model request with its own output, cost and receipt. For an application-managed session, acknowledge the ping with `session.ping_sent(..., usage=...)` and read `session.next_ping_at` again. A paid ping with little cache reuse can change the next decision. [Manage a ping timer](sessions.md#schedule-and-account-for-sends)
 
 ## I see more provider requests than user messages
@@ -36,4 +38,4 @@ Replay models both policies at the trace timestamps. Check the model, currency u
 
 ## The CLI rejects an option from these docs
 
-Run `compache --version` and `compache fit --help`. Use `python -m compache fit --help` to check the Python environment running your app. For example, the published 0.15.1 CLI predates `--min-retention`. Install this checkout with `python -m pip install -e .` from the repository root to follow the examples for this revision.
+Run `compache --version` and `compache fit --help`. Use `python -m compache fit --help` to check the Python environment running your app. For example, releases before 0.15.2 predate `--min-retention`: upgrade with `python -m pip install -U compache`. For a revision after the latest release, install the checkout with `python -m pip install -e .` from the repository root.

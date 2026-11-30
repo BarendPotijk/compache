@@ -518,6 +518,17 @@ class _Conversation:
     shared: bool = False
     # How many turns of a conversation of this name this process had seen before this one was made.
     seen: int = 0
+    # The latest request the provider took, as its cache reads it (`wire.Prefix`): as the application
+    # wrote it, and as it went out. And whether what the application wrote began with all that its
+    # request before had left in the cache: only then is what a ping keeps warm read again. So it is
+    # known apart for the request that opened its latest turn, which a user's return has to read, and
+    # for the latest request that went on with a turn, as after a tool. None where none has shown it.
+    written: Any = None
+    taken: Any = None
+    returned: bool | None = None
+    within: bool | None = None
+    # The turn whose first request has shown how it returned.
+    judged: int = 0
 
 
 @dataclass
@@ -547,6 +558,10 @@ class _Call:
     # gave up more for it.
     before: tuple = (frozenset(), None)
     kept: Any = None
+    # The request as the application wrote it, as the provider's cache reads it, where its policy
+    # sends pings. And the hashes of its pieces, for the same request as it goes out.
+    wrote: Any = None
+    known: dict | None = None
 
 
 # Where a request says how much it may answer, and what says that it only warms the cache.
@@ -952,6 +967,10 @@ class Live:
         # The conversation a name was last seen in, for a host that tells us about it by name.
         self._latest: OrderedDict[str, _Conversation] = OrderedDict()
         self._bad_schemas: set[str] = set()
+        # Whether the conversations that open a certain way sent their requests again as they had
+        # sent them, by the hash of what opens them and by whether a turn began or went on: a new
+        # conversation goes by that until it shows itself.
+        self._steady: OrderedDict[tuple, bool] = OrderedDict()
         # What the application has been told once, by reason.
         self._said_once: set[str] = set()
         self._refusals = 0
@@ -972,6 +991,7 @@ class Live:
                 "retried",
                 "reopened",
                 "pings",
+                "pings_held",
                 "policy_refused",
                 "fell_back",
                 "stood_down",
@@ -1342,7 +1362,9 @@ class Live:
             for conversation in known:
                 pending = conversation.pending
                 busy = pending is not None and pending.in_flight
-                if not busy and id(conversation) not in self._warm:
+                # One that is waited for with a ping stays. One that can send none any more does not.
+                waited = id(conversation) in self._warm and self._may_ping(conversation)
+                if not busy and not waited:
                     free.append(conversation)
             gone = {id(c) for c in free if c.at < now - _IDLE}
             held = sum(c.size for c in known if id(c) not in gone)
@@ -1364,6 +1386,8 @@ class Live:
             for index in (self._by_base, self._latest):
                 for key in [k for k, c in index.items() if id(c) in gone]:
                     del index[key]
+            for key in gone:
+                self._warm.pop(key, None)
 
     def _now(self, conversation: _Conversation) -> float:
         """The time, and never one this conversation has already passed: a clock can step back."""
@@ -1851,6 +1875,15 @@ class Live:
             marked = dialect.with_cache_mark(plain)
             marked = dialect.with_boundaries(marked, conversation.pending.marks)
             marked = self._asking(conversation, dialect, marked)
+        wrote = known = None
+        if send is not None and self._keeps_warm(conversation):
+            try:
+                known = {}
+                wrote = wire.prefix(dialect, body, scan.model, known=known)
+            except Exception:
+                # Without it nothing says that the cache holds, and no ping goes out.
+                logger.warning("compache: a request was not hashed", exc_info=True)
+                wrote = known = None
         call = _Call(
             conversation,
             dialect,
@@ -1865,6 +1898,8 @@ class Live:
             pending=conversation.pending,
             before=before,
             kept=kept,
+            wrote=wrote,
+            known=known,
         )
         try:
             call.outgoing, call.asked, call.carrier = self._with_note(call, scan)
@@ -1966,6 +2001,7 @@ class Live:
         if result.status >= 400:
             self._not_taken(call)
             return result
+        self._took(call)
         pending.asked = pending.asked or call.asked
         if result.json is None and result.events is None:
             return result
@@ -1982,6 +2018,135 @@ class Live:
             events = self._stream(call, result, pending, reading)
             return replace(result, events=_Passing(events, release, reading))
         return self._settle(call, result)
+
+    # -- whether the cache holds -------------------------------------------------
+
+    @staticmethod
+    def _keeps_warm(conversation) -> bool:
+        """Whether a conversation's policy sends keep-warm pings at all."""
+        session = conversation.session
+        return session is not None and bool(session.policy.max_pings)
+
+    def _took(self, call: _Call) -> None:
+        """The provider took a request: see whether the conversation's cache holds, for its pings.
+
+        A ping pays only where the request after it reads what the ping kept warm. That is so
+        where an application sends its conversation again as it sent it before, and it shows in
+        what it wrote now: this request begins with all that its request before had left in the
+        cache. An application may keep to that while a turn goes on and not from one turn to the
+        next, as one whose instructions say what time it is, so the two are known apart. What
+        went out is kept as the cache reads it too, for a ping to be held against.
+        """
+        conversation, wrote = call.conversation, call.wrote
+        call.wrote = None
+        before, conversation.written = conversation.written, wrote
+        conversation.taken = None
+        if wrote is None or conversation.session is None:
+            conversation.returned = conversation.within = None
+            return
+        try:
+            turn = call.pending.index if call.pending is not None else 0
+            returns = turn != conversation.judged
+            if before is not None:
+                held = wrote.begins_with(before)
+                if returns:
+                    # The session goes by instructions and tools as text. What was hashed says more.
+                    conversation.returned = conversation.session.steady = held
+                else:
+                    conversation.within = held
+                with self._lock:
+                    for key in wrote.opened():
+                        self._steady[key, returns] = held
+                        self._steady.move_to_end((key, returns))
+                    while len(self._steady) > 8 * self._limit:
+                        self._steady.popitem(last=False)
+                if not held:
+                    self.tell(
+                        "unstable",
+                        "keep-warm pings are held back for a conversation whose request does "
+                        f"not begin as its request before did: {wrote.parted(before)} changed, "
+                        "so what a ping would keep warm is not read again",
+                    )
+            conversation.judged = turn
+            self._left(call)
+            call.known = None
+        except Exception:
+            logger.warning("compache: a request was not hashed", exc_info=True)
+            conversation.written = conversation.taken = None
+            conversation.returned = conversation.within = None
+
+    @staticmethod
+    def _left(call: _Call) -> None:
+        """Keep what went out as the provider's cache reads it: a ping has to begin the same way."""
+        conversation = call.conversation
+        if conversation.written is None:
+            return
+        # A note that is asked in the request itself stands at its end this once.
+        tail = int(call.asked and call.outgoing is not call.marked)
+        conversation.taken = wire.prefix(
+            call.dialect, call.outgoing, conversation.requested, tail, call.known
+        )
+
+    def _holds(self, conversation) -> bool:
+        """Whether the request that comes next will read a conversation's cache, as far as anything has shown.
+
+        Between two turns that request is a user's return, and while a tool runs it is the one
+        that goes on with the turn. The conversation's own requests show how each of the two
+        went. Until they have, it goes by the conversations that opened as it does: with the
+        same instructions, else the same tools, else the same model. Where none has shown
+        anything, nothing speaks against the cache it just wrote.
+        """
+        if conversation.written is None:
+            return False
+        returns = conversation.pending is None
+        shown = conversation.returned if returns else conversation.within
+        if shown is None and returns and conversation.within is False:
+            # It has yet to return, and did not keep to what it had sent while its turn went on.
+            shown = False
+        if shown is not None:
+            return shown
+        with self._lock:
+            known = (
+                self._steady.get((key, returns))
+                for key in conversation.written.opened()
+            )
+            return next((held for held in known if held is not None), True)
+
+    def _held(self, conversation) -> int:
+        """A ping that fell due stays unsent, and so do those that would follow it in this wait."""
+        conversation.last = None
+        self.stats["pings_held"] += 1
+        return 0
+
+    def _reads(self, conversation, dialect, ping) -> bool:
+        """Whether a ping begins as the conversation's latest request went out.
+
+        That request was hashed as the provider's cache read it. A ping that begins any other
+        way would be written anew at the price of a write, and keep warm what nothing reads.
+        """
+        taken = conversation.taken
+        if taken is None:
+            return False
+        if not taken.conversation:
+            self.tell(
+                "unmarked",
+                "keep-warm pings are held back where an application marks only its "
+                "instructions or tools for the cache: its conversation is not in the cache, "
+                "and a ping would write it there for no request to read",
+            )
+            return False
+        try:
+            now = wire.prefix(dialect, ping, conversation.requested)
+        except Exception:
+            logger.warning("compache: a keep-warm ping was not hashed", exc_info=True)
+            return False
+        if now.begins_with(taken):
+            return True
+        self.tell(
+            "ping",
+            "a keep-warm ping was held back: it did not begin as the request it follows went out",
+        )
+        return False
 
     @staticmethod
     def _not_taken(call: _Call) -> None:
@@ -2855,6 +3020,11 @@ class Live:
             raise _Unsent() from error
         if result.status < 400:
             call.plain = call.marked = call.outgoing = call.body
+            try:
+                self._left(call)
+            except Exception:
+                logger.warning("compache: a request was not hashed", exc_info=True)
+                conversation.taken = None
             if call.pending is not None:
                 call.pending.whole = True
             if counts:
@@ -3001,7 +3171,13 @@ class Live:
             # miss the cache: the same request goes out once more.
             last = (call.dialect, call.marked, None, call.send)
         else:
-            last = (call.dialect, call.plain, text, call.send)
+            plain = call.plain
+            if call.carrier == "json" and call.outgoing is not call.marked:
+                # It went out with a schema that takes the note. A ping that asked for the
+                # application's own would be another request to the cache.
+                asked = call.dialect.schema(call.outgoing)
+                plain = call.dialect.with_schema(plain, asked) if asked else plain
+            last = (call.dialect, plain, text, call.send)
         self._plan_pings(conversation, last)
         if call.apart and not self._notes_off:
             self.stats["asked"] += 1
@@ -3165,6 +3341,10 @@ class Live:
                     else None,
                     place=pending.place if counted else None,
                     cited_part_ids=[i for i in pending.cited if i in visible],
+                    # A cache it did not read is then no sign of a cache that fails: pings wait for
+                    # its requests to keep to what they sent, and no longer.
+                    changed=conversation.returned is False
+                    and conversation.judged == pending.index,
                 )
                 if pending.whole:
                     conversation.session.lost()
@@ -3255,13 +3435,16 @@ class Live:
                 continue
             try:
                 sent += self._ping(conversation, now)
-                if conversation.session.next_ping_at is None:
-                    with self._lock:
-                        self._warm.pop(id(conversation), None)
             except Exception:
                 logger.warning("compache: a keep-warm ping failed", exc_info=True)
                 conversation.pings_off = True
             finally:
+                session = conversation.session
+                if not self._may_ping(conversation) or session.next_ping_at is None:
+                    # It has none left to send in this wait. It is waited for no longer, and
+                    # may be let go like any other that nobody goes on with.
+                    with self._lock:
+                        self._warm.pop(id(conversation), None)
                 conversation.lock.release()
         return sent
 
@@ -3270,7 +3453,13 @@ class Live:
         if not self._may_ping(conversation):
             return 0
         due = session.next_ping_at
-        if due is None or due > now or session.ping(at=now) is None:
+        if due is None or due > now:
+            return 0
+        if not self._holds(conversation):
+            return self._held(conversation)
+        if session.ping(at=now) is None:
+            # The session has none to send in this wait any more.
+            conversation.last = None
             return 0
         dialect, plain, answer, send = conversation.last
         if answer is None:
@@ -3281,10 +3470,10 @@ class Live:
         if body is None:
             conversation.pings_off = True
             return 0
-        reply, usage = (
-            self._whole(dialect, send(self._asking(conversation, dialect, body))),
-            None,
-        )
+        body = self._asking(conversation, dialect, body)
+        if not self._reads(conversation, dialect, body):
+            return self._held(conversation)
+        reply, usage = self._whole(dialect, send(body)), None
         if reply is not None:
             usage = reply.usage
             self._receipt(conversation, "ping", reply)
