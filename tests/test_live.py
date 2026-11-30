@@ -3,6 +3,7 @@
 import copy
 import gc
 import json
+import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -2425,6 +2426,82 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(named, {"new"})
         self.assertNotIn("old", live._latest)
 
+    @staticmethod
+    def slow():
+        """A policy fitted on users back after some twenty minutes: one-hour entries, retrieved text for a turn."""
+        threads, labels, pace = [], [], random.Random(4)
+        for i in range(6):
+            runs, at = [], 1_780_000_000.0
+            for n in range(1, 13):
+                runs.append(
+                    {
+                        "started_at": at,
+                        "ended_at": at + 6,
+                        "input": "What does the next section say?",
+                        "retrievals": [passage(n)],
+                        "output": "It says the supplier carries the cost.",
+                    }
+                )
+                needs = [[f"t{i}:{n - 1}:retrieval:1"]] if n > 1 else []
+                labels.append({"thread_id": f"t{i}", "run": n, "needs": needs})
+                at += 6 + 1200 * pace.lognormvariate(0, 0.6)
+            threads.append({"thread_id": f"t{i}", "runs": runs})
+        return compache.fit(
+            threads,
+            labels,
+            model="claude-sonnet-5-5",
+            system_prompt=SYSTEM,
+            share_headers=False,
+        )
+
+    def back(self, policy, thread, away):
+        """Four turns a minute apart, and one after `away` seconds: which results its first request cleared."""
+        clock = Clock(1_965_000_000.0)
+        live = Live(policy, clock=clock)
+        model = FakeModel(claude_looping, clock=clock)
+        app = ClaudeApp(live, model, thread=thread)
+        for n in range(1, 5):
+            app.turn(f"Question {n}?", passage(n))
+            clock.at += 60
+        clock.at += away
+        sent = len(model.bodies)
+        app.turn("Question 5?", passage(5))
+        return live, gone(model.bodies[sent])
+
+    def test_one_that_was_let_go_is_cut_when_it_comes_back_as_any_cold_return(self):
+        policy = self.slow()
+        # Its users are often back while a one-hour entry lives: where it is not known when a
+        # conversation was last sent, as for one met in the middle, it is kept whole.
+        self.assertIn("one-hour", policy.describe())
+        for thread in ("law", None):
+            with self.subTest(thread=thread):
+                _, cold = self.back(policy, thread, 5400)
+                live, later = self.back(policy, thread, 3 * 3600)
+                self.assertTrue(any(cold))
+                # It was let go and met again: it is this process's own, behind an expired cache.
+                self.assertEqual(later, cold)
+                self.assertEqual(len(live._let_go), 0)
+
+    def test_one_that_went_on_elsewhere_since_it_was_let_go_is_not_taken_as_its_own(
+        self,
+    ):
+        clock = Clock(1_970_000_000.0)
+        live = Live(fitted(), clock=clock)
+        app = ClaudeApp(live, FakeModel(claude_looping, clock=clock), thread="law")
+        for n in range(1, 4):
+            app.turn(f"Question {n}?", passage(n))
+            clock.at += 60
+        clock.at += 3 * 3600
+        # Another process answered a turn meanwhile.
+        app.messages += [
+            {"role": "user", "content": "Question 4?"},
+            {"role": "assistant", "content": [{"type": "text", "text": "Elsewhere."}]},
+        ]
+        app.turn("Question 5?", passage(5))
+        self.assertEqual(len(live._let_go), 1)
+        (conversation,) = live.conversations()
+        self.assertEqual(conversation.seen, 0)
+
     def test_one_whose_pings_are_over_is_not_kept_for_them(self):
         clock = Clock(1_955_000_000.0)
         live = Live(pinging(), clock=clock)
@@ -2451,6 +2528,8 @@ class SweepTests(unittest.TestCase):
         self.assertIn("c5", named)
         self.assertNotIn("c0", named)
         self.assertLessEqual(sum(c.size for c in live.conversations()), 30_000 + 12_000)
+        # Let go for room, not for time: where they stood is not kept, their caches may live.
+        self.assertEqual(len(live._let_go), 0)
 
 
 class SharedTests(unittest.TestCase):

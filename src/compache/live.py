@@ -516,7 +516,8 @@ class _Conversation:
     # not known here: its turn, and the earlier ones walked again, are decided by what is likely,
     # as every process decides where it does not know, so that each reaches what the others sent.
     shared: bool = False
-    # How many turns of a conversation of this name this process had seen before this one was made.
+    # How many turns of a conversation of this name this process had seen before this one was made,
+    # or of this very conversation where it was let go for want of requests.
     seen: int = 0
     # The latest request the provider took, as its cache reads it (`wire.Prefix`): as the application
     # wrote it, and as it went out. And whether what the application wrote began with all that its
@@ -968,6 +969,9 @@ class Live:
         self._names: dict[str, int] = {}
         # The conversation a name was last seen in, for a host that tells us about it by name.
         self._latest: OrderedDict[str, _Conversation] = OrderedDict()
+        # Where conversations that were let go for want of requests stood, and how many turns they
+        # had: one that goes on from exactly there is this process's own, and its cache has expired.
+        self._let_go: OrderedDict[str, int] = OrderedDict()
         self._bad_schemas: set[str] = set()
         # Whether the conversations that open a certain way sent their requests again as they had
         # sent them, by the hash of what opens them and by whether a turn began or went on: a new
@@ -1093,6 +1097,11 @@ class Live:
                 earlier = self._latest.get(thread) if thread else None
                 if earlier is not None:
                     found.seen = earlier.turns
+                if self._let_go.get(chains[-1]) == done:
+                    # It goes on from where it stood when it was let go: no turn went out elsewhere
+                    # since, and its cache expired long ago.
+                    del self._let_go[chains[-1]]
+                    found.seen = max(found.seen, done)
                 if earlier is not None and not earlier.reopens:
                     found.sent_whole = earlier.at
                 if earlier is not None:
@@ -1371,7 +1380,14 @@ class Live:
                 waited = id(conversation) in self._warm and self._may_ping(conversation)
                 if not busy and not waited:
                     free.append(conversation)
-            gone = {id(c) for c in free if c.at < now - _IDLE}
+            idle = [c for c in free if c.at < now - _IDLE]
+            gone = {id(c) for c in idle}
+            for conversation in idle:
+                if conversation.turns and not conversation.shared:
+                    self._let_go[conversation.chain] = conversation.turns
+                    self._let_go.move_to_end(conversation.chain)
+            while len(self._let_go) > self._limit:
+                self._let_go.popitem(last=False)
             held = sum(c.size for c in known if id(c) not in gone)
             for conversation in sorted(free, key=lambda c: c.at):
                 if held <= self._most_bytes:
