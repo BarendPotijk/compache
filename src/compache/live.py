@@ -1872,7 +1872,8 @@ class Live:
             body = plain = self._written(conversation, dialect, body)
         marked, ours = plain, False
         if conversation.session is not None:
-            marked = dialect.with_cache_mark(plain)
+            beside = self._beside(conversation, turns)
+            marked = dialect.with_cache_mark(plain, beside)
             # With a mark of ours at its end, the provider holds all of the conversation.
             ours = marked is not plain
             marked = dialect.with_boundaries(marked, conversation.pending.marks)
@@ -1908,6 +1909,27 @@ class Live:
         except Exception:
             logger.warning("compache: a note was not asked", exc_info=True)
         return call
+
+    @staticmethod
+    def _beside(conversation, turns) -> bool:
+        """Whether a cache mark of ours goes behind those an application set within its conversation.
+
+        What stands behind its last mark may be there for one request only, as the text it
+        found for a question, and a mark on that is paid for and never read. What the tools of a
+        turn returned is sent again with the next call of the turn. So the end is marked while
+        a turn's tools run, where it is read even if that call is the turn's last: by a ping,
+        or by the next turn of a conversation that keeps what its tools returned, as an
+        agent's does and one that still holds the results of an earlier turn.
+        """
+
+        def answered(turn) -> bool:
+            return any(slot.answers for part in turn.retrievals for slot in part.slots)
+
+        if not answered(turns[-1]):
+            return False
+        if conversation.agentic or Live._keeps_warm(conversation):
+            return True
+        return any(map(answered, turns[:-1]))
 
     # -- what reasoning is bound to ----------------------------------------------
 

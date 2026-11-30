@@ -690,6 +690,69 @@ class RewriteTests(unittest.TestCase):
             gemini["contents"][-2], {"role": "model", "parts": [{"text": "x"}]}
         )
 
+    def test_behind_an_application_s_marks_within_its_conversation_ours_goes_where_told(
+        self,
+    ):
+        mark = {"type": "ephemeral", "ttl": "1h"}
+        asked = {"type": "text", "text": "How long is the warranty?"}
+        own = copy.deepcopy(CLAUDE)
+        own["messages"][0]["content"] = [{**asked, "cache_control": mark}]
+        # Its own way of caching its conversation is kept, unless the end is said to be read.
+        self.assertIs(wire.Anthropic.with_cache_mark(own), own)
+        ended = wire.Anthropic.with_cache_mark(own, beside=True)
+        self.assertEqual(
+            wire._marks(ended),
+            [("messages", 0, "content", 0), ("messages", 4, "content", 0)],
+        )
+        self.assertEqual(ended["messages"][:4], own["messages"][:4])
+        last = ended["messages"][4]["content"][0]
+        self.assertEqual(last["cache_control"], {"type": "ephemeral"})
+        # Not where its own mark stands in the last message already,
+        there = copy.deepcopy(own)
+        there["messages"][4]["content"][0]["cache_control"] = mark
+        self.assertIs(wire.Anthropic.with_cache_mark(there, beside=True), there)
+        # nor where its marks leave no room, nor behind a mark for the whole request.
+        block = {"type": "text", "text": "More.", "cache_control": mark}
+        full = {**own, "system": [block, block, block]}
+        self.assertIs(wire.Anthropic.with_cache_mark(full, beside=True), full)
+        self.assertEqual(
+            len(
+                wire._marks(
+                    wire.Anthropic.with_cache_mark(
+                        {**full, "system": [block, block]}, beside=True
+                    )
+                )
+            ),
+            4,
+        )
+        whole = {**own, "cache_control": mark}
+        self.assertIs(wire.Anthropic.with_cache_mark(whole, beside=True), whole)
+        # A request without marks within its conversation gets ours either way.
+        for beside in (False, True):
+            ended = wire.Anthropic.with_cache_mark(CLAUDE, beside=beside)
+            self.assertEqual(wire._marks(ended), [("messages", 4, "content", 0)])
+        # Chat Completions for Claude: the same, and a mark may stand on a message itself.
+        chat = copy.deepcopy(CHAT)
+        chat["model"] = "anthropic/claude-haiku-5.5"
+        chat["messages"][1]["content"] = [{**asked, "cache_control": mark}]
+        self.assertIs(wire.OpenAIChat.with_cache_mark(chat), chat)
+        ended = wire.OpenAIChat.with_cache_mark(chat, beside=True)
+        self.assertEqual(ended["messages"][:5], chat["messages"][:5])
+        self.assertEqual(
+            [("cache_control" in part) for part in ended["messages"][5]["content"]],
+            [False, True],
+        )
+        there = copy.deepcopy(chat)
+        there["messages"][5]["cache_control"] = mark
+        self.assertIs(wire.OpenAIChat.with_cache_mark(there, beside=True), there)
+        # A provider that caches by itself is told nothing.
+        for dialect, body in (
+            (wire.OpenAIChat, CHAT),
+            (wire.OpenAIResponses, RESPONSES),
+            (wire.Gemini, GEMINI),
+        ):
+            self.assertIs(dialect.with_cache_mark(body, beside=True), body)
+
     def test_a_ping_marks_its_answer_only_where_the_request_has_room(self):
         """A request takes four cache marks, and an application may use them all."""
         mark = {"type": "ephemeral", "ttl": "1h"}

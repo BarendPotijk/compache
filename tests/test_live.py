@@ -1345,59 +1345,6 @@ class StableCacheTests(unittest.TestCase):
         # A return reads what the ping before it kept.
         self.assertGreater(app.seen[-2]["usage"]["cache_read_input_tokens"], 1000)
 
-    def test_an_application_that_marks_its_conversation_is_held_to_what_it_marked(
-        self,
-    ):
-        """One that marks its question, and cuts down what a tool returned once it has gone on."""
-
-        def searching_twice(request):
-            found = 0
-            for message in reversed(request["body"]["messages"]):
-                content = message["content"]
-                if isinstance(content, str) or content[0]["type"] == "text":
-                    break
-                found += message["role"] == "user"
-            if found < 2:
-                return {"text": "", "tool": ("search_docs", {"query": f"q{found}"})}
-            return {"text": "Answer."}
-
-        self.model.script = searching_twice
-        mark = {"type": "ephemeral"}
-        app = self.app("own")
-        question = {
-            "type": "text",
-            "text": f"Question? {passage(0)}",
-            "cache_control": mark,
-        }
-        app.messages.append({"role": "user", "content": [question]})
-        while True:
-            content, stop = app.call()
-            app.messages.append({"role": "assistant", "content": content})
-            if stop != "tool_use":
-                break
-            for message in app.messages:
-                for block in message["content"]:
-                    if block["type"] == "tool_result":
-                        block["content"] = block["content"][:200]
-            calls = [block for block in content if block["type"] == "tool_use"]
-            found = passage(len(app.messages))
-            results = [
-                {"type": "tool_result", "tool_use_id": call["id"], "content": found}
-                for call in calls
-            ]
-            app.messages.append({"role": "user", "content": results})
-        self.assertEqual(len(self.model.bodies), 3)
-        # Its requests leave with its own mark alone, which holds them up to its question. What
-        # it changed stood behind that and was never in the cache: no change to it.
-        for sent in self.model.bodies:
-            self.assertEqual(wire_marks(sent), [("messages", 0, "content", 0)])
-        (conversation,) = self.live.conversations()
-        self.assertTrue(conversation.within)
-        with self.assertNoLogs("compache", "WARNING"):
-            self.assertEqual(self.away(), 1)
-        self.assertEqual(self.live.stats["pings"], 1)
-        self.assertEqual(self.live.stats["pings_held"], 0)
-
     def test_marks_are_counted_one_by_one_where_a_message_holds_several(self):
         """Claude over Chat Completions: the instructions are a message, which may hold four."""
         mark = {"type": "ephemeral"}
@@ -1489,6 +1436,176 @@ class StableCacheTests(unittest.TestCase):
         (conversation,) = live.conversations()
         self.assertIsNone(conversation.written)
         self.assertIsNone(live.next_ping_at())
+
+
+def steady():
+    """A policy for users who are back before the cache expires: nothing is cut and no ping is sent."""
+    threads = []
+    for i in range(4):
+        runs = []
+        for n in range(1, 7):
+            at = 1_780_000_000 + n * 60
+            runs.append(
+                {
+                    "started_at": at,
+                    "ended_at": at + 5,
+                    "input": "Next?",
+                    "retrievals": [passage(n)],
+                    "output": "Done.",
+                }
+            )
+        threads.append({"thread_id": f"s{i}", "runs": runs})
+    return compache.fit(
+        threads,
+        model="claude-sonnet-5-5",
+        system_prompt=SYSTEM,
+        share_headers=False,
+        lifetimes=(),
+    )
+
+
+class OwnWayTests(unittest.TestCase):
+    """An application that marks its conversation itself, and where a mark of ours goes behind its own.
+
+    What stands behind its last mark may be there for one request only, so its way is kept.
+    What a turn's tools returned is sent again with the next call: while they run the end is
+    marked too, where that is read even if the call is the turn's last.
+    """
+
+    MARK = {"type": "ephemeral"}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.steady, cls.pinging = steady(), pinging()
+
+    def setUp(self):
+        self.assertEqual((self.steady.max_pings, self.pinging.max_pings), (0, 1))
+        self.clock = Clock(1_840_000_000.0)
+        self.model = FakeModel(claude_looping, clock=self.clock)
+
+    def asks(self, app, n, found=None, forgets=False):
+        """A turn of an application that marks the question it asks, and no other any more."""
+        app.messages = unmarked(app.messages)
+        if forgets:
+            # What its tools returned is gone once a turn is answered.
+            app.messages = [
+                message
+                for message in app.messages
+                if {block["type"] for block in message["content"]} == {"text"}
+            ]
+        asked = {"type": "text", "text": f"Question {n}?", "cache_control": self.MARK}
+        before = len(self.model.bodies)
+        app.turn([asked], found or passage(n))
+        return self.model.bodies[before:]
+
+    def places(self, body) -> list:
+        """Which messages of a request hold a cache mark, counted from its end."""
+        return [path[1] - len(body["messages"]) for path in wire_marks(body)]
+
+    def away(self, live, seconds=400) -> int:
+        sent, until = len(self.model.bodies), self.clock.at + seconds
+        for _ in range(10):
+            due = live.next_ping_at()
+            if due is None or due > until:
+                break
+            self.clock.at = max(self.clock.at, due)
+            live.tick()
+        self.clock.at = until
+        return len(self.model.bodies) - sent
+
+    def test_while_a_turn_s_tools_run_the_end_is_marked_behind_its_own(self):
+        live = Live(self.steady, clock=self.clock)
+        app = ClaudeApp(live, self.model, thread="asks")
+        with self.assertLogs("compache", "WARNING") as logged:
+            opened, went_on = zip(*(self.asks(app, n) for n in range(1, 5)))
+        # Its question stands at the end of the request that opens a turn, with its own mark.
+        self.assertEqual([self.places(body) for body in opened], [[-1]] * 4)
+        # In its first turn nothing says that it keeps what its tools returned, and no ping
+        # would read it. From then on its conversation shows that it does.
+        self.assertEqual(
+            [self.places(body) for body in went_on],
+            [[-3], [-3, -1], [-3, -1], [-3, -1]],
+        )
+        for body in went_on[1:]:
+            ours = body["messages"][-1]["content"][-1]["cache_control"]
+            self.assertEqual(ours, {"type": "ephemeral"})
+            self.assertEqual(
+                body["messages"][-3]["content"][0]["cache_control"], self.MARK
+            )
+        self.assertEqual(self.model.refused, 0)
+        # So the next turn reads what the tools returned, and only writes what was said since.
+        wrote = [
+            reply["usage"]["cache_creation_input_tokens"] for reply in app.seen[::2]
+        ]
+        self.assertGreater(wrote[1], 1000)
+        self.assertLess(max(wrote[2:]), 100)
+        # The one return that found nothing of the turn before it is said once.
+        self.assertEqual(len(logged.output), 1)
+        self.assertIn("on_time_cache_miss", logged.output[0])
+
+    def test_with_a_policy_that_pings_it_is_marked_from_the_first_turn_on(self):
+        """The ping after a turn then reads what its tools returned, and does not write it."""
+        live = Live(self.pinging, clock=self.clock)
+        app = ClaudeApp(live, self.model, thread="asks")
+        for n in range(1, 4):
+            opened, went_on = self.asks(app, n)
+            self.assertEqual(
+                (self.places(opened), self.places(went_on)), ([-1], [-3, -1])
+            )
+            written = live.tokens["cache_write"]
+            self.assertEqual(self.away(live), 1)
+            self.assertLess(live.tokens["cache_write"] - written, 100)
+        self.assertEqual((live.stats["pings"], live.stats["pings_held"]), (3, 0))
+        self.assertEqual(self.model.refused, 0)
+
+    def test_one_that_forgets_what_its_tools_returned_keeps_its_own_way(self):
+        live = Live(self.steady, clock=self.clock)
+        app = ClaudeApp(live, self.model, thread="forgets")
+        for n in range(1, 5):
+            opened, went_on = self.asks(app, n, forgets=True)
+            self.assertEqual((self.places(opened), self.places(went_on)), ([-1], [-3]))
+            self.assertEqual(went_on["messages"], app.messages[:-1])
+
+    def test_what_it_adds_to_a_question_for_one_request_is_not_marked(self):
+        """One that attaches what it found to its question, and keeps the question alone."""
+        live = Live(self.pinging, clock=self.clock)
+        self.model.script = lambda request: {"text": "It says thirty days. " * 400}
+        said, pings, read = [], [], []
+        with self.assertLogs("compache", "WARNING") as logged:
+            for n in range(1, 6):
+                found = {"type": "text", "media_type": "text/plain", "data": passage(n)}
+                asked = {"type": "text", "text": f"Question {n}?"}
+                held = copy.deepcopy(said)
+                if held:
+                    # Its own mark stands on what it sends again: all up to its last answer.
+                    held[-1]["content"][-1]["cache_control"] = self.MARK
+                attached = [{"type": "document", "source": found}, asked]
+                body = {
+                    "model": "claude-sonnet-5-5",
+                    "max_tokens": 1024,
+                    "system": SYSTEM,
+                    "messages": [*held, {"role": "user", "content": attached}],
+                }
+                send = self.model.send("/v1/messages")
+                reply = live.exchange("/v1/messages", body, send, thread="attaches")
+                read.append(reply.json["usage"]["cache_read_input_tokens"])
+                if held:
+                    # Its request leaves as it wrote it: nothing is marked behind its own mark.
+                    self.assertEqual(
+                        self.model.bodies[-1]["messages"], body["messages"]
+                    )
+                said.append({"role": "user", "content": [asked]})
+                said.append({"role": "assistant", "content": reply.json["content"]})
+                pings.append(self.away(live))
+        # Its first request holds no mark of its own, and so gets ours at its end.
+        self.assertEqual(self.places(self.model.bodies[0]), [-1])
+        # What it attached is gone from its next request, which is said once. From then on its
+        # pings go by what its own mark holds, which it does send again, and is read.
+        self.assertEqual(pings, [1, 0, 1, 1, 1])
+        self.assertEqual(len(logged.output), 1)
+        self.assertIn("an earlier message changed", logged.output[0])
+        self.assertGreater(min(read[3:]), 1000)
+        self.assertEqual(len(live.conversations()), 1)
 
 
 class LifetimeTests(unittest.TestCase):

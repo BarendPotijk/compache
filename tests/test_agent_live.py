@@ -544,6 +544,38 @@ class LoopTests(unittest.TestCase):
         sent = Claude.results(model.bodies[-1])
         self.assertEqual([noticed(t) for t in sent], [True] * 6 + [False] * 2)
 
+    def test_a_harness_that_marks_only_its_task_has_the_end_marked_while_its_tools_run(
+        self,
+    ):
+        """A mark of its own within its conversation, and none on what its tools return."""
+        shape = Claude()
+        body, mark = shape.body, {"type": "ephemeral"}
+
+        def marked(stream):
+            made = body(stream)
+            task = {**made["messages"][0]}
+            task["content"] = [
+                {"type": "text", "text": task["content"], "cache_control": mark}
+            ]
+            return {**made, "messages": [task, *made["messages"][1:]]}
+
+        shape.body = marked
+        model = FakeModel(worker(6))
+        live = compache.Live(policy(rounds=8, ratio=2.0))
+        Agent(live, shape, model).run("Read six files")
+        opened, *went_on = model.bodies
+        # The request that opens the turn ends on its own mark, and takes none of ours.
+        self.assertEqual(wire._marks(opened), [("messages", 0, "content", 0)])
+        for sent in went_on:
+            marks = wire._marks(sent)
+            self.assertLessEqual(len(marks), 4)
+            self.assertEqual(marks[0], ("messages", 0, "content", 0))
+            self.assertEqual(sent["messages"][0]["content"][0]["cache_control"], mark)
+            # What its tools returned stands at the end, and is marked for the call after it.
+            self.assertEqual(marks[-1][:2], ("messages", len(sent["messages"]) - 1))
+        self.assertEqual(model.refused, 0)
+        self.assertGreater(live.tokens["cache_read"], 0.7 * live.tokens["input"])
+
     def test_a_reminder_beside_the_results_does_not_end_the_turn(self):
         model = FakeModel(worker(5))
         live = compache.Live(policy(rounds=2))
