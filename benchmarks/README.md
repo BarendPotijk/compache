@@ -18,6 +18,10 @@ Costs are modeled: every request and ping is priced with the provider's cache ru
 
 [Live model calls](live/README.md): DocChat conversations played at their users' pace through five ways in, and what the provider billed. On Claude Haiku 5.5 the fitted policies cut the bill by 42% to 49%. Across four integrations covering the same 52 graded turns each, full history scored 125/208, the trace-fitted policy 135/208 and the notes-fitted policy 132/208. On GPT-6 Luna, whose cache outlasts these users' breaks, they saved 2% to 5% and scored 23/52 and 20/52 respectively, against 24/52 for full history.
 
+## Integrations
+
+[Integrations](integrations/README.md): a law, a finance and a coding user through every major integration, against a stand-in provider that bills by Claude Sonnet 5.5's rules. 54%, 20% and 35% less, the same through every way in that can ask for a cache lifetime. They run as tests.
+
 ## Coding agents
 
 [Agents](agents/README.md): Claude Code and Codex live, next to Headroom and Kompressor, and 174 public runs modeled. Long sessions with Claude Code cost 51% to 85% less, and all configurations passed the 13-prompt task’s 14 hidden tests. In short Claude Code sessions, compache cost 16% less than the baseline and solved 24/34 issues versus 26/34.

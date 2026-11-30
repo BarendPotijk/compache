@@ -5,6 +5,7 @@
  "turns": [
   {
    "turn": 1,
+   "minutes_since": null,
    "sent": 2703,
    "full": 2688,
    "archived": 0,
@@ -13,6 +14,7 @@
   },
   {
    "turn": 2,
+   "minutes_since": 4.62,
    "sent": 6874,
    "full": 6859,
    "archived": 0,
@@ -21,6 +23,7 @@
   },
   {
    "turn": 3,
+   "minutes_since": 1.17,
    "sent": 10052,
    "full": 10037,
    "archived": 0,
@@ -29,6 +32,7 @@
   },
   {
    "turn": 4,
+   "minutes_since": 0.75,
    "sent": 13651,
    "full": 13636,
    "archived": 0,
@@ -37,6 +41,7 @@
   },
   {
    "turn": 5,
+   "minutes_since": 2.25,
    "sent": 17396,
    "full": 17381,
    "archived": 0,
@@ -45,6 +50,7 @@
   },
   {
    "turn": 6,
+   "minutes_since": 1.87,
    "sent": 19887,
    "full": 19872,
    "archived": 0,
@@ -53,6 +59,7 @@
   },
   {
    "turn": 7,
+   "minutes_since": 5.15,
    "sent": 7694,
    "full": 23387,
    "archived": 32,
@@ -61,6 +68,7 @@
   },
   {
    "turn": 8,
+   "minutes_since": 8.05,
    "sent": 11505,
    "full": 27198,
    "archived": 32,
@@ -69,6 +77,7 @@
   },
   {
    "turn": 9,
+   "minutes_since": 0.82,
    "sent": 15056,
    "full": 30749,
    "archived": 32,
@@ -77,6 +86,7 @@
   },
   {
    "turn": 10,
+   "minutes_since": 2.3,
    "sent": 18629,
    "full": 34322,
    "archived": 32,
@@ -85,6 +95,7 @@
   },
   {
    "turn": 11,
+   "minutes_since": 6.32,
    "sent": 22450,
    "full": 38143,
    "archived": 32,
@@ -93,6 +104,7 @@
   },
   {
    "turn": 12,
+   "minutes_since": 14.7,
    "sent": 10493,
    "full": 41773,
    "archived": 69,
@@ -101,6 +113,7 @@
   },
   {
    "turn": 13,
+   "minutes_since": 21.28,
    "sent": 10422,
    "full": 45298,
    "archived": 77,
@@ -109,6 +122,7 @@
   },
   {
    "turn": 14,
+   "minutes_since": 10.32,
    "sent": 10549,
    "full": 48878,
    "archived": 85,
@@ -117,6 +131,7 @@
   },
   {
    "turn": 15,
+   "minutes_since": 9.53,
    "sent": 11274,
    "full": 52888,
    "archived": 93,
@@ -125,6 +140,7 @@
   },
   {
    "turn": 16,
+   "minutes_since": 11.18,
    "sent": 11282,
    "full": 56185,
    "archived": 101,
@@ -133,6 +149,7 @@
   },
   {
    "turn": 17,
+   "minutes_since": 29.28,
    "sent": 10868,
    "full": 59544,
    "archived": 109,
@@ -141,6 +158,7 @@
   },
   {
    "turn": 18,
+   "minutes_since": 3.02,
    "sent": 14271,
    "full": 62947,
    "archived": 109,
@@ -149,6 +167,7 @@
   },
   {
    "turn": 19,
+   "minutes_since": 3.8,
    "sent": 17169,
    "full": 65845,
    "archived": 109,
@@ -157,6 +176,7 @@
   },
   {
    "turn": 20,
+   "minutes_since": 1.27,
    "sent": 20589,
    "full": 69265,
    "archived": 109,
@@ -165,6 +185,7 @@
   },
   {
    "turn": 21,
+   "minutes_since": 1.1,
    "sent": 23659,
    "full": 72335,
    "archived": 109,
@@ -173,6 +194,7 @@
   },
   {
    "turn": 22,
+   "minutes_since": 10.1,
    "sent": 12492,
    "full": 76426,
    "archived": 148,
@@ -181,6 +203,7 @@
   },
   {
    "turn": 23,
+   "minutes_since": 6.78,
    "sent": 15821,
    "full": 79755,
    "archived": 148,
@@ -189,6 +212,7 @@
   },
   {
    "turn": 24,
+   "minutes_since": 5.73,
    "sent": 19264,
    "full": 83198,
    "archived": 148,
@@ -197,6 +221,7 @@
   },
   {
    "turn": 25,
+   "minutes_since": 4.9,
    "sent": 22058,
    "full": 85992,
    "archived": 148,
@@ -205,6 +230,7 @@
   },
   {
    "turn": 26,
+   "minutes_since": 1.98,
    "sent": 25351,
    "full": 89285,
    "archived": 148,
