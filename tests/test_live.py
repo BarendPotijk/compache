@@ -1325,7 +1325,10 @@ class StableCacheTests(unittest.TestCase):
                 self.assertEqual(self.away(), 0)
         self.assertIn("leave no room for one more", logged.output[0])
         self.assertEqual(self.live.stats["pings_held"], 3)
-        self.assertEqual(self.live.tokens["cache_write"], 0)
+        # What its own marks hold is cached, and nothing of the conversation ever is.
+        written = [reply["usage"]["cache_creation_input_tokens"] for reply in app.seen]
+        self.assertEqual(max(written), written[0])
+        self.assertLess(written[0], 200)
         self.assertEqual(len(wire_marks(self.model.bodies[-1])), 4)
 
     def test_an_application_that_uses_all_four_marks_has_its_pings_with_those(self):
@@ -1397,6 +1400,56 @@ class StableCacheTests(unittest.TestCase):
             self.assertEqual(self.away(), 1)
         self.assertEqual(self.live.stats["pings"], 1)
         self.assertEqual(self.live.stats["pings_held"], 0)
+
+    def test_the_stand_in_caches_what_instructions_and_tools_are_marked_up_to(self):
+        """As Anthropic's API does: a mark on them holds what opens the request for every conversation."""
+        mark = {"type": "ephemeral"}
+        send = self.model.send("/v1/messages")
+        system = [{"type": "text", "text": "Keep to the agreement. " * 300}]
+
+        def usage(question, system, tools=(), end=False):
+            said = {"type": "text", "text": question * 50}
+            if end:
+                said["cache_control"] = mark
+            body = {
+                "model": "claude-sonnet-5-5",
+                "max_tokens": 10,
+                "system": system,
+                "tools": list(tools),
+                "messages": [{"role": "user", "content": [said]}],
+            }
+            got = send(body).json["usage"]
+            return [
+                got[key]
+                for key in (
+                    "cache_read_input_tokens",
+                    "cache_creation_input_tokens",
+                    "input_tokens",
+                )
+            ]
+
+        # Nothing marked, nothing cached.
+        self.assertEqual(usage("One. ", system)[:2], [0, 0])
+        marked = [{**system[0], "cache_control": mark}]
+        read, wrote, fresh = usage("Two. ", marked)
+        self.assertEqual(read, 0)
+        self.assertGreater(wrote, 1000)
+        self.assertLess(fresh, 100)
+        # Another conversation behind the same instructions reads them, and pays for the rest.
+        read, nothing, fresh = usage("Three. ", marked)
+        self.assertEqual((read, nothing), (wrote, 0))
+        self.assertLess(fresh, 100)
+        # With the end marked too, the rest is written behind what is read.
+        read, more, nothing = usage("Four. ", marked, end=True)
+        self.assertEqual((read, nothing), (wrote, 0))
+        self.assertGreater(more, 50)
+        # A mark on the last tool holds the tools, which come first: not the instructions behind them.
+        described = {**CLAUDE_SEARCH, "description": "Search the documents. " * 100}
+        tools = [{**described, "cache_control": mark}]
+        self.assertEqual(usage("Five. ", system, tools)[0], 0)
+        read = usage("Six. ", system, tools)[0]
+        self.assertGreater(read, 200)
+        self.assertLess(read, wrote)
 
     def test_marks_are_counted_one_by_one_where_a_message_holds_several(self):
         """Claude over Chat Completions: the instructions are a message, which may hold four."""
