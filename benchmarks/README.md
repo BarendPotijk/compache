@@ -20,7 +20,7 @@ Costs are modeled: every request and ping is priced with the provider's cache ru
 
 ## Integrations
 
-[Integrations](integrations/README.md): a law, a finance and a coding user through every major integration, against a stand-in provider that bills by Claude Sonnet 5.5's rules. 59%, 20% and 35% less, the same through every way in that can ask for a cache lifetime. They run as tests.
+[Integrations](integrations/README.md): a law, a finance and a coding user through every major integration, against a stand-in provider that bills by Claude Sonnet 5.5's rules. 54%, 20% and 35% less, the same through every way in that can ask for a cache lifetime. They run as tests.
 
 ## Coding agents
 

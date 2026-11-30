@@ -115,15 +115,15 @@ How much less each one's application is billed with compache in it:
 
 | Integration | Law | Finance | Coding |
 |:--|:-:|:-:|:-:|
-| Anthropic SDK | 59% | 20% | 35% |
-| OpenAI SDK, Chat Completions | 59% | 20% | 35% |
+| Anthropic SDK | 54% | 20% | 35% |
+| OpenAI SDK, Chat Completions | 54% | 20% | 35% |
 | OpenAI SDK, Responses | 40% | 19% | 35% |
 | Google GenAI SDK | 40% | 20% | 35% |
-| LangChain agent | 59% | 20% | 35% |
-| LiteLLM | 59% | 20% | 35% |
-| `compache proxy`, as `compache wrap` starts it | 59% | 20% | 35% |
+| LangChain agent | 54% | 20% | 35% |
+| LiteLLM | 54% | 20% | 35% |
+| `compache proxy`, as `compache wrap` starts it | 54% | 20% | 35% |
 
-Every cell is an integration test that runs with the package's tests: the SDK or framework itself, on conversations the fit had not seen, against a stand-in provider that bills by Claude Sonnet 5.5's prices and cache rules. The app already uses prompt caching in both runs. Two APIs take no cache marks, so the 1-hour cache that law's long breaks call for cannot be asked there. Next to an app that already asks for the 1-hour cache itself, it is 35%, 25% and 12% less. [The users, and how it is run](benchmarks/integrations/README.md)
+Every cell is an integration test that runs with the package's tests: the SDK or framework itself, on conversations the fit had not seen, against a stand-in provider that bills by Claude Sonnet 5.5's prices and cache rules. The app already uses prompt caching in both runs. Two APIs take no cache marks, so the 1-hour cache that law's long breaks call for cannot be asked there. Next to an app that already asks for the 1-hour cache itself, it is 26%, 25% and 12% less. [The users, and how it is run](benchmarks/integrations/README.md)
 
 ### Billed by the provider
 

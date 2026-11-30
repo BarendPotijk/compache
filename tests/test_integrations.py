@@ -32,6 +32,10 @@ DATA = json.loads(
 )
 # The APIs that take cache marks, so that a longer cache lifetime can be asked for.
 MARKS = {"anthropic", "openai-chat", "langchain", "litellm", "proxy", "direct"}
+# How far below what the fit priced a user is billed. Since 0.15.2 a conversation without a request
+# for two hours is let go, and the return after it is not cut the way a return to an expired cache
+# is: law's longest breaks. Nothing let go, it is billed what the fit priced.
+BELOW = {"law": 0.06}
 
 
 class IntegrationTests(unittest.TestCase):
@@ -114,7 +118,9 @@ class IntegrationTests(unittest.TestCase):
                 )
                 billed = next(i for i in DATA["integrations"] if i["id"] == "direct")
                 self.assertAlmostEqual(
-                    replayed["saving"], billed["results"][name]["saving"], delta=0.03
+                    replayed["saving"] - BELOW.get(name, 0.0),
+                    billed["results"][name]["saving"],
+                    delta=0.03,
                 )
 
     def test_every_integration_is_in_the_results_and_the_pages_show_them(self):

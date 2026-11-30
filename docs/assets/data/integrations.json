@@ -15,7 +15,7 @@
    "replay_saving": 0.5967,
    "alone_per_1000": 128.53,
    "hour_per_1000": 80.24,
-   "saving_against_hour": 0.3465
+   "saving_against_hour": 0.257
   },
   "finance": {
    "about": "Questions on an annual report: quick follow-ups, back after 30 seconds",
@@ -63,13 +63,13 @@
       "largest": 118266
      },
      "compache": {
-      "per_1000": 52.44,
+      "per_1000": 59.62,
       "calls": 84,
       "pings": 4,
       "fetches": 0,
-      "largest": 67299
+      "largest": 102054
      },
-     "saving": 0.592
+     "saving": 0.5361
     },
     "finance": {
      "alone": {
@@ -121,13 +121,13 @@
       "largest": 118514
      },
      "compache": {
-      "per_1000": 52.61,
+      "per_1000": 59.8,
       "calls": 84,
       "pings": 4,
       "fetches": 0,
-      "largest": 67523
+      "largest": 102270
      },
-     "saving": 0.5916
+     "saving": 0.5358
     },
     "finance": {
      "alone": {
@@ -179,13 +179,13 @@
       "largest": 119486
      },
      "compache": {
-      "per_1000": 77.92,
+      "per_1000": 78.42,
       "calls": 86,
       "pings": 6,
       "fetches": 0,
-      "largest": 43930
+      "largest": 47514
      },
-     "saving": 0.3997
+     "saving": 0.3958
     },
     "finance": {
      "alone": {
@@ -237,13 +237,13 @@
       "largest": 118103
      },
      "compache": {
-      "per_1000": 76.5,
+      "per_1000": 77.01,
       "calls": 86,
       "pings": 6,
       "fetches": 0,
-      "largest": 43174
+      "largest": 46609
      },
-     "saving": 0.404
+     "saving": 0.4001
     },
     "finance": {
      "alone": {
@@ -295,13 +295,13 @@
       "largest": 118514
      },
      "compache": {
-      "per_1000": 52.61,
+      "per_1000": 59.8,
       "calls": 84,
       "pings": 4,
       "fetches": 0,
-      "largest": 67523
+      "largest": 102270
      },
-     "saving": 0.5916
+     "saving": 0.5358
     },
     "finance": {
      "alone": {
@@ -353,13 +353,13 @@
       "largest": 118514
      },
      "compache": {
-      "per_1000": 52.61,
+      "per_1000": 59.8,
       "calls": 84,
       "pings": 4,
       "fetches": 0,
-      "largest": 67523
+      "largest": 102270
      },
-     "saving": 0.5916
+     "saving": 0.5358
     },
     "finance": {
      "alone": {
@@ -411,13 +411,13 @@
       "largest": 118266
      },
      "compache": {
-      "per_1000": 52.44,
+      "per_1000": 59.62,
       "calls": 84,
       "pings": 4,
       "fetches": 0,
-      "largest": 67299
+      "largest": 102054
      },
-     "saving": 0.592
+     "saving": 0.5361
     },
     "finance": {
      "alone": {
@@ -469,13 +469,13 @@
       "largest": 118514
      },
      "compache": {
-      "per_1000": 52.61,
+      "per_1000": 59.8,
       "calls": 84,
       "pings": 4,
       "fetches": 0,
-      "largest": 67523
+      "largest": 102270
      },
-     "saving": 0.5916
+     "saving": 0.5358
     },
     "finance": {
      "alone": {
