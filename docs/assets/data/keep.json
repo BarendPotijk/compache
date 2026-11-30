@@ -1,0 +1,44 @@
+{
+ "threads": 4,
+ "turns": 71,
+ "turns_needing_history": 22,
+ "in_view": 0.8181818181818182,
+ "kinds": [
+  {
+   "kind": "input",
+   "tokens": 36,
+   "share": 0.011079731534489651,
+   "keep_turns": 4,
+   "turns_back": {
+    "1": 11,
+    "4": 1,
+    "7": 1
+   }
+  },
+  {
+   "kind": "retrieval",
+   "tokens": 3209,
+   "share": 0.9513427528773276,
+   "keep_turns": 1,
+   "turns_back": {
+    "1": 4,
+    "3": 1,
+    "5": 1,
+    "8": 1,
+    "15": 1
+   }
+  },
+  {
+   "kind": "output",
+   "tokens": 117,
+   "share": 0.03757751558818275,
+   "keep_turns": 9,
+   "turns_back": {
+    "1": 10,
+    "3": 1,
+    "7": 1,
+    "9": 1
+   }
+  }
+ ]
+}
