@@ -544,18 +544,36 @@ def _marked_if_room(body: dict, mark: dict, mark_last) -> dict:
     return body if _marks_in(body) >= _MOST_MARKS else mark_last(body, mark)
 
 
-def _marked_at_end(body: dict, ahead: dict, said: dict, mark_last) -> dict:
+def _marked_at_end(
+    body: dict,
+    ahead: dict,
+    said: dict,
+    mark_last,
+    beside: bool = False,
+    told: dict | None = None,
+) -> dict:
     """A request with a cache mark of ours at the end of its conversation. The same request where it takes none.
 
     An application may mark what opens its requests, its instructions and tools, and nothing
     behind them. Its conversation is then paid in full with every request, as with no mark at
-    all, so it gets ours. A mark for the whole request stands at the end already, a mark within
-    the conversation is the application's own way of caching it, and a request takes four marks.
-    `ahead` and `said` are what opens the request and its conversation, to count their marks in.
+    all, so it gets ours. A mark for the whole request stands at the end already, and a request
+    takes four marks. A mark within the conversation is the application's own way of caching
+    it: ours goes behind those only where `beside` says so, and not where one of them stands
+    in its last message. `ahead` and `said` are what opens the request and its conversation,
+    to count their marks in. `told`, where given, learns `behind` where ours goes behind those.
     """
-    if _is_mark(body.get("cache_control")) or _marks_in(said):
+    if _is_mark(body.get("cache_control")):
         return body
-    return body if _marks_in(ahead) >= _MOST_MARKS else mark_last(body, _CACHE)
+    within = _marks_in(said)
+    if within + _marks_in(ahead) >= _MOST_MARKS:
+        return body
+    if within:
+        last = list((said.get("messages") or ())[-1:])
+        if not beside or _marks_in(last):
+            return body
+        if told is not None:
+            told["behind"] = True
+    return mark_last(body, _CACHE)
 
 
 def _marks(body: Any) -> list[tuple]:
@@ -920,8 +938,14 @@ class OpenAIChat:
         }
 
     @classmethod
-    def with_cache_mark(cls, body: dict) -> dict:
-        """Mark the end of the conversation as cacheable, for a model that has to be told."""
+    def with_cache_mark(
+        cls, body: dict, beside: bool = False, told: dict | None = None
+    ) -> dict:
+        """Mark the end of the conversation as cacheable, for a model that has to be told.
+
+        `beside` says to do so behind marks the application set within its conversation too,
+        and `told` learns where that was done.
+        """
         model = str(body.get("model") or "")
         if "claude" not in model and "anthropic" not in model:
             return body
@@ -930,9 +954,8 @@ class OpenAIChat:
             (at for at, m in enumerate(messages) if not instructs(m)), len(messages)
         )
         ahead = {"tools": body.get("tools"), "messages": messages[:lead]}
-        return _marked_at_end(
-            body, ahead, {"messages": messages[lead:]}, cls._mark_last
-        )
+        said = {"messages": messages[lead:]}
+        return _marked_at_end(body, ahead, said, cls._mark_last, beside, told)
 
     @staticmethod
     def with_header_lifetime(body: dict, lifetime: float) -> dict:
@@ -1480,10 +1503,12 @@ class Anthropic:
         return put(body, ("messages", at, "content"), blocks)
 
     @classmethod
-    def with_cache_mark(cls, body: dict) -> dict:
+    def with_cache_mark(
+        cls, body: dict, beside: bool = False, told: dict | None = None
+    ) -> dict:
         ahead = {"tools": body.get("tools"), "system": body.get("system")}
         said = {"messages": body.get("messages")}
-        return _marked_at_end(body, ahead, said, cls._mark_last)
+        return _marked_at_end(body, ahead, said, cls._mark_last, beside, told)
 
     said_so_far = OpenAIChat.said_so_far
     with_inserted = OpenAIChat.with_inserted
@@ -1992,7 +2017,9 @@ class OpenAIResponses:
         return {**body, "input": [*cls._items(body), {"role": "user", "content": text}]}
 
     @staticmethod
-    def with_cache_mark(body: dict) -> dict:
+    def with_cache_mark(
+        body: dict, beside: bool = False, told: dict | None = None
+    ) -> dict:
         return body
 
     @staticmethod
@@ -2464,7 +2491,9 @@ class Gemini:
         return put(body, ("contents", at, "parts"), parts)
 
     @staticmethod
-    def with_cache_mark(body: dict) -> dict:
+    def with_cache_mark(
+        body: dict, beside: bool = False, told: dict | None = None
+    ) -> dict:
         return body
 
     @staticmethod
