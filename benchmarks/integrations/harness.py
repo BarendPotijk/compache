@@ -224,11 +224,6 @@ class Provider(FakeModel):
             )
             or body.get("max_output_tokens") == 16
         )
-        if "maxOutputTokens" in config:
-            # One cache behind every API, keyed on tools, instructions and conversation, as Anthropic's
-            # and OpenAI's are: how much a reply may say is not part of the key.
-            kept = {k: v for k, v in config.items() if k != "maxOutputTokens"}
-            body = {**body, "generationConfig": kept}
         # Entries live as long as this request's cache marks ask: the default, or a longer one.
         sent = json.dumps(body)
         self.bill.trimmed += bool(NOTICE.search(sent))
