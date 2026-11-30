@@ -1809,18 +1809,16 @@ class Live:
                     session.carries(scan.thoughts)
             self._catch_up(conversation, chains, turns, now, scan)
             pending, found = conversation.pending, current.retrievals
-            earlier = None
+            earlier = seen = None
+            if pending is not None and pending.index == number:
+                # What its tools had returned, as the request shows it now.
+                seen = _hashes(found[: len(pending.seen)])
+                if seen != pending.seen:
+                    conversation.rewrites = True
             if (
-                pending is not None
-                and pending.index == number
-                and _hashes(found[: len(pending.seen)]) != pending.seen
-            ):
-                conversation.rewrites = True
-            if (
-                pending is not None
-                and pending.index == number
+                seen is not None
+                and seen != pending.seen
                 and self._several(conversation)
-                and _hashes(found[: len(pending.seen)]) != pending.seen
             ):
                 # The application rewrote what its tools had returned: start over from what it says now.
                 earlier, pending = pending, None
@@ -1836,7 +1834,7 @@ class Live:
                     late = found[len(pending.seen) :]
                     self._feed(conversation, pending, late, now, scan)
                 # A chat may render what was found before anew.
-                pending.seen = _hashes(found[: len(pending.seen)])
+                pending.seen = seen + pending.seen[len(seen) :]
             if (
                 send is not None
                 and conversation.session is not None
@@ -1883,14 +1881,13 @@ class Live:
             body = plain = self._written(conversation, dialect, body)
         marked, ours = plain, False
         if conversation.session is not None:
+            told: dict = {}
             beside = self._beside(conversation, turns)
-            marked = dialect.with_cache_mark(plain, beside)
+            marked = dialect.with_cache_mark(plain, beside, told)
             # With a mark of ours at its end, the provider holds all of the conversation. One that
             # goes behind the application's own is no more than a chance: its request is held to
             # what those hold, as it would be without ours.
-            ours = marked is not plain and (
-                not beside or dialect.with_cache_mark(plain) is not plain
-            )
+            ours = marked is not plain and not told
             marked = dialect.with_boundaries(marked, conversation.pending.marks)
             marked = self._asking(conversation, dialect, marked)
         wrote = known = None
