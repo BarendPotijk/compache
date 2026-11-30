@@ -529,6 +529,8 @@ class _Conversation:
     within: bool | None = None
     # The turn whose first request has shown how it returned.
     judged: int = 0
+    # Whether its application rewrote what its tools had returned, once it had sent it.
+    rewrites: bool = False
 
 
 @dataclass
@@ -1093,6 +1095,9 @@ class Live:
                     found.seen = earlier.turns
                 if earlier is not None and not earlier.reopens:
                     found.sent_whole = earlier.at
+                if earlier is not None:
+                    # The same application, which may rewrite what its tools returned.
+                    found.rewrites = earlier.rewrites
                 self._start(found, name, scan)
                 if thread:
                     # A named conversation is found again from its first call. An unnamed one only
@@ -1808,6 +1813,12 @@ class Live:
             if (
                 pending is not None
                 and pending.index == number
+                and _hashes(found[: len(pending.seen)]) != pending.seen
+            ):
+                conversation.rewrites = True
+            if (
+                pending is not None
+                and pending.index == number
                 and self._several(conversation)
                 and _hashes(found[: len(pending.seen)]) != pending.seen
             ):
@@ -1874,8 +1885,12 @@ class Live:
         if conversation.session is not None:
             beside = self._beside(conversation, turns)
             marked = dialect.with_cache_mark(plain, beside)
-            # With a mark of ours at its end, the provider holds all of the conversation.
-            ours = marked is not plain
+            # With a mark of ours at its end, the provider holds all of the conversation. One that
+            # goes behind the application's own is no more than a chance: its request is held to
+            # what those hold, as it would be without ours.
+            ours = marked is not plain and (
+                not beside or dialect.with_cache_mark(plain) is not plain
+            )
             marked = dialect.with_boundaries(marked, conversation.pending.marks)
             marked = self._asking(conversation, dialect, marked)
         wrote = known = None
@@ -1919,13 +1934,15 @@ class Live:
         turn returned is sent again with the next call of the turn. So the end is marked while
         a turn's tools run, where it is read even if that call is the turn's last: by a ping,
         or by the next turn of a conversation that keeps what its tools returned, as an
-        agent's does and one that still holds the results of an earlier turn.
+        agent's does and one that still holds the results of an earlier turn. Not in one whose
+        application has rewritten what its tools returned once it had sent it: what is marked
+        would be written for nothing.
         """
 
         def answered(turn) -> bool:
             return any(slot.answers for part in turn.retrievals for slot in part.slots)
 
-        if not answered(turns[-1]):
+        if conversation.rewrites or not answered(turns[-1]):
             return False
         if conversation.agentic or Live._keeps_warm(conversation):
             return True

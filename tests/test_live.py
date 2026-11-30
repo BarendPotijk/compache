@@ -1348,6 +1348,64 @@ class StableCacheTests(unittest.TestCase):
         # A return reads what the ping before it kept.
         self.assertGreater(app.seen[-2]["usage"]["cache_read_input_tokens"], 1000)
 
+    def test_an_application_that_marks_its_conversation_is_held_to_what_it_marked(
+        self,
+    ):
+        """One that marks its question, and cuts down what a tool returned once it has gone on."""
+
+        def searching_twice(request):
+            found = 0
+            for message in reversed(request["body"]["messages"]):
+                content = message["content"]
+                if isinstance(content, str) or content[0]["type"] == "text":
+                    break
+                found += message["role"] == "user"
+            if found < 2:
+                return {"text": "", "tool": ("search_docs", {"query": f"q{found}"})}
+            return {"text": "Answer."}
+
+        self.model.script = searching_twice
+        mark = {"type": "ephemeral"}
+        app = self.app("own")
+        question = {
+            "type": "text",
+            "text": f"Question? {passage(0)}",
+            "cache_control": mark,
+        }
+        app.messages.append({"role": "user", "content": [question]})
+        while True:
+            content, stop = app.call()
+            app.messages.append({"role": "assistant", "content": content})
+            if stop != "tool_use":
+                break
+            for message in app.messages:
+                for block in message["content"]:
+                    if block["type"] == "tool_result":
+                        block["content"] = block["content"][:200]
+            calls = [block for block in content if block["type"] == "tool_use"]
+            found = passage(len(app.messages))
+            results = [
+                {"type": "tool_result", "tool_use_id": call["id"], "content": found}
+                for call in calls
+            ]
+            app.messages.append({"role": "user", "content": results})
+        self.assertEqual(len(self.model.bodies), 3)
+        # Its requests leave with its own mark, which holds them up to its question. Ours goes
+        # behind it once, before it has shown that it rewrites what its tools returned, and
+        # not after.
+        own = ("messages", 0, "content", 0)
+        first, second, third = map(wire_marks, self.model.bodies)
+        self.assertEqual((first, third), ([own], [own]))
+        self.assertEqual(second, [own, ("messages", 2, "content", 0)])
+        (conversation,) = self.live.conversations()
+        self.assertTrue(conversation.rewrites)
+        # What it changed stood behind its own mark: it is held to what that holds.
+        self.assertTrue(conversation.within)
+        with self.assertNoLogs("compache", "WARNING"):
+            self.assertEqual(self.away(), 1)
+        self.assertEqual(self.live.stats["pings"], 1)
+        self.assertEqual(self.live.stats["pings_held"], 0)
+
     def test_the_stand_in_caches_what_instructions_and_tools_are_marked_up_to(self):
         """As Anthropic's API does: a mark on them holds what opens the request for every conversation."""
         mark = {"type": "ephemeral"}
@@ -1618,6 +1676,55 @@ class OwnWayTests(unittest.TestCase):
             opened, went_on = self.asks(app, n, forgets=True)
             self.assertEqual((self.places(opened), self.places(went_on)), ([-1], [-3]))
             self.assertEqual(went_on["messages"], app.messages[:-1])
+
+    def test_a_name_keeps_what_its_application_was_seen_to_rewrite(self):
+        """One that cuts down what its tools returned once it has gone on, over two turns.
+
+        Its history changes in the middle of a turn, so the turn goes on as a conversation met
+        anew. Under the same name it is known to rewrite what its tools return.
+        """
+        live = Live(self.pinging, clock=self.clock)
+        self.model.script = lambda request: (
+            {"text": "", "tool": ("search_docs", {"query": "q"})}
+            if sum(m["role"] == "user" for m in request["body"]["messages"]) % 3
+            else {"text": "Answer."}
+        )
+        app = ClaudeApp(live, self.model, thread="cuts")
+        marks = []
+        for n in range(1, 3):
+            app.messages = unmarked(app.messages)
+            asked = {
+                "type": "text",
+                "text": f"Question {n}?",
+                "cache_control": self.MARK,
+            }
+            app.messages.append({"role": "user", "content": [asked]})
+            while True:
+                content, stop = app.call()
+                marks.append(len(wire_marks(self.model.bodies[-1])))
+                app.messages.append({"role": "assistant", "content": content})
+                if stop != "tool_use":
+                    break
+                for message in app.messages:
+                    for block in message["content"]:
+                        if block["type"] == "tool_result":
+                            block["content"] = block["content"][:200]
+                calls = [b for b in content if b["type"] == "tool_use"]
+                results = [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": b["id"],
+                        "content": passage(n),
+                    }
+                    for b in calls
+                ]
+                app.messages.append({"role": "user", "content": results})
+            self.assertEqual(self.away(live), 1)
+        # One mark of ours behind its own, before it was seen to rewrite: none after that.
+        self.assertEqual(marks, [1, 2, 1, 1, 1, 1])
+        self.assertGreater(len(live.conversations()), 1)
+        self.assertTrue(all(c.rewrites for c in live.conversations()))
+        self.assertEqual((live.stats["pings"], live.stats["pings_held"]), (2, 0))
 
     def test_what_it_adds_to_a_question_for_one_request_is_not_marked(self):
         """One that attaches what it found to its question, and keeps the question alone."""
