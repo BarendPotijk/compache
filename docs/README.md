@@ -27,6 +27,6 @@ Compache chooses what conversation history to send to a model and when to keep i
 - [Calculator guide](calculator.md) explains editable assumptions and how to open a workload profile.
 - [Benchmarks](../benchmarks/README.md) and [comparisons](comparisons.md) give the datasets, baselines, answer scores and cost measurements.
 
-**Version.** These pages describe the source in this checkout, released as 0.15.3: `python -m pip install -U compache`. Releases before 0.15.2 predate `--min-retention` and the separate training and held-out retention fields. [Documentation shipped with 0.15.1](https://github.com/BarendPotijk/compache/tree/v0.15.1/docs). For a revision after the latest release, run `python -m pip install -e .` from the repository root.
+**Version.** These pages describe the source in this checkout, released as 0.15.3: `python -m pip install -U compache`. Releases before 0.15.2 predate `--min-retention` and the separate training and held-out retention fields. [Documentation shipped with 0.15.2](https://github.com/BarendPotijk/compache/tree/v0.15.2/docs). For a revision after the latest release, run `python -m pip install -e .` from the repository root.
 
 Figures are generated from the [checked-in measurements](assets/data/) by [the figure script](../scripts/figures.py). The logo uses [Onest](https://github.com/googlefonts/onest) under the SIL Open Font License.

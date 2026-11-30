@@ -4,21 +4,21 @@ Three kinds of users through every major integration: what the application is bi
 
 | Integration | Law | Finance | Coding |
 |:--|:-:|:-:|:-:|
-| Anthropic SDK | 54% | 20% | 35% |
-| OpenAI SDK, Chat Completions | 54% | 20% | 35% |
+| Anthropic SDK | 59% | 20% | 35% |
+| OpenAI SDK, Chat Completions | 59% | 20% | 35% |
 | OpenAI SDK, Responses | 40% | 19% | 35% |
 | Google GenAI SDK | 40% | 20% | 35% |
-| LangChain agent | 54% | 20% | 35% |
-| LiteLLM | 54% | 20% | 35% |
-| `compache proxy`, as `compache wrap` starts it | 54% | 20% | 35% |
-| A transport of your own, `Live.exchange` | 54% | 20% | 35% |
+| LangChain agent | 59% | 20% | 35% |
+| LiteLLM | 59% | 20% | 35% |
+| `compache proxy`, as `compache wrap` starts it | 59% | 20% | 35% |
+| A transport of your own, `Live.exchange` | 59% | 20% | 35% |
 
 Less on the bill than the same application without compache, on conversations the fit had not seen.
 
 - **The integration does not change the saving.** Every way in runs the same code on the request, so the same conversations cost the same.
-- **What the fit priced is what was billed, but for law's longest breaks.** `compache replay` puts these conversations at 60%, 19% and 34%. Law is billed 54%: since 0.15.2 a conversation without a request for two hours is let go, and the return after it is not cut the way a return to an expired cache is. With nothing let go it is 59%.
+- **What the fit priced is what was billed.** `compache replay` puts these conversations at 60%, 19% and 34%.
 - **Two APIs take no cache marks.** Law's long breaks call for one-hour cache entries. OpenAI's Responses API and Google's API cannot be asked for them, so there the policy works with the default cache.
-- **Against the one-hour cache.** Next to an application that already asks for one-hour entries itself, it is 26%, 25% and 12% less.
+- **Against the one-hour cache.** Next to an application that already asks for one-hour entries itself, it is 35%, 25% and 12% less.
 
 ## The users
 
