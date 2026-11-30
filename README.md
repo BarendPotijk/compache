@@ -127,12 +127,12 @@ Every cell is an integration test that runs with the package's tests: the SDK or
 
 ### Billed by the provider
 
-Live on Claude Haiku 5.5, with as many answers right and tasks solved:
+Live on Claude Haiku 5.5. As many answers were right and tasks solved with compache as without, except in the short sessions: 24 of 34 issues against 26.
 
 | | Without | With compache |
 |:--|--:|--:|
 | Document chat, per 1,000 messages | $2.68 | $1.45 |
-| The same, app already on the 1-hour cache | $1.80 | $1.48 |
+| Document chat, next to an app already on the 1-hour cache | $1.80 | $1.48 |
 | Claude Code, one task in 13 prompts | $0.33 | $0.13 |
 | Claude Code, 16 issues in one conversation | $0.98 | $0.15 |
 | Claude Code, sessions of five or six issues | $0.059 | $0.050 |

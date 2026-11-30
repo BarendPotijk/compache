@@ -79,6 +79,30 @@ Four questions on a pump manual, the fourth about the first, under a policy that
 | Anthropic SDK through the proxy, Messages | Claude Haiku 5.5 | 4 of 4 | 6 | 1 | 3 of 3 | 0 |
 | LangChain agent | Claude Haiku 5.5 | 4 of 4 | 6 | 2 | 3 of 3 | 0 |
 
+## Pings on Gemini
+
+Does a ping hold Gemini's cache, and does its output limit of one token keep it from reading it? On 2026-11-30, through OpenRouter's Chat Completions pinned to Google AI Studio, on documents of 9,000 tokens that nobody had sent before. How often the next turn read the cache:
+
+| Away for | Gemini 3.5 Flash Lite | Gemini 3.1 Flash Lite |
+|:--|:-:|:-:|
+| 2 minutes | 2 of 2 | 2 of 2 |
+| 5 minutes | 2 of 2 | 1 of 1 |
+| 10 minutes | 0 of 2 | 1 of 2 |
+| 20 minutes | 0 of 2 | 0 of 2 |
+| 20 minutes, a ping every three | 4 of 4 | 4 of 4 |
+
+- **A ping holds the cache.** With one every three minutes the turn after twenty minutes read it every time, and never without.
+- **The output limit is no part of the cache's key.** A request with a limit of 8 read what one with 64 had written, 36 times of 36.
+- **A one-token request comes back without usage** on these models, 36 times of 36: the token goes to reasoning, which cannot be switched off. It held the cache as well as a ping of eight tokens, which reported its reads. The key's spend rose by about half a cent over all of them: billed next to nothing, if at all.
+
+A read covered 6,100 of the 9,100 tokens. Gemini's own API was not called: OpenRouter does not serve it.
+
+```sh
+python benchmarks/live/gemini_pings.py --env .env --output benchmarks/live/gemini-pings.jsonl
+```
+
+180 requests in 22 minutes, $0.27. The rows are in [`gemini-pings.jsonl`](gemini-pings.jsonl).
+
 ## Run it
 
 ```sh
