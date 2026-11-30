@@ -553,11 +553,12 @@ class FakeModel:
                     "message": made.get("error", "refused"),
                 }
             }
-        head = [
-            body.get("tools"),
-            body.get("systemInstruction"),
-            body.get("generationConfig"),
-        ]
+        # How much a reply may say is no part of the cache's key: live on 2026-11-30, a request
+        # with another output limit read what the one before had written.
+        config = body.get("generationConfig")
+        if isinstance(config, dict):
+            config = {k: v for k, v in config.items() if k != "maxOutputTokens"}
+        head = [body.get("tools"), body.get("systemInstruction"), config]
         meter = self._meter(head, body["contents"], None)
         parts = [{"text": made["text"]}] if made["text"] else []
         for name, arguments in made["tools"]:
