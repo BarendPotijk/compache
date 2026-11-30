@@ -12,7 +12,7 @@ from compache import notes
 from compache.live import Live, Result
 from compache.record import load, load_calls
 from compache.wrap import start_pings
-from fakes import NOTE_ASKED, NOTICE, FakeModel, noticed, read_stream
+from fakes import NOTE_ASKED, NOTICE, FakeModel, noticed, read_stream, unmarked
 
 SYSTEM = "Answer from the documents you search."
 SEARCH = {
@@ -1327,6 +1327,23 @@ class StableCacheTests(unittest.TestCase):
         self.assertEqual(self.live.stats["pings_held"], 3)
         self.assertEqual(self.live.tokens["cache_write"], 0)
         self.assertEqual(len(wire_marks(self.model.bodies[-1])), 4)
+
+    def test_an_application_that_uses_all_four_marks_has_its_pings_with_those(self):
+        """One of them within its conversation: that is cached its way, and a ping adds none."""
+        mark = {"type": "ephemeral"}
+        block = {"type": "text", "text": SYSTEM, "cache_control": mark}
+        app = self.app("four", system=[block, block, block])
+        for n in range(1, 4):
+            # Its fourth mark moves on to the question it asks now.
+            app.messages = unmarked(app.messages)
+            question = {"type": "text", "text": f"Question {n}?", "cache_control": mark}
+            app.turn([question], passage(n))
+            self.assertEqual(self.away(), 1)
+            self.assertEqual(len(wire_marks(self.model.bodies[-1])), 4)
+        self.assertEqual(self.model.refused, 0)
+        self.assertEqual(self.live.stats["pings_held"], 0)
+        # A return reads what the ping before it kept.
+        self.assertGreater(app.seen[-2]["usage"]["cache_read_input_tokens"], 1000)
 
     def test_an_application_that_marks_its_conversation_is_held_to_what_it_marked(
         self,

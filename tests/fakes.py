@@ -43,6 +43,18 @@ def unmarked(value):
     return [unmarked(v) for v in value] if isinstance(value, list) else value
 
 
+def marks(value) -> int:
+    """How many cache marks a request holds."""
+    if isinstance(value, dict):
+        inner = (v for k, v in value.items() if k != "cache_control")
+        return bool(value.get("cache_control")) + sum(map(marks, inner))
+    return sum(map(marks, value)) if isinstance(value, list) else 0
+
+
+# What Anthropic's API says to a request with one cache mark too many.
+TOO_MANY = "A maximum of 4 blocks with cache_control may be provided. Found {}."
+
+
 class FakeModel:
     """Replies from a script, and meters a prompt cache.
 
@@ -53,6 +65,8 @@ class FakeModel:
     (every text of the conversation in order), the `last` text and `n`, the
     number of the call. Without a script every reply is "Answer <n>.".
 
+    A request for Claude takes four cache marks. One with more is refused, and counted in `refused`.
+
     `binds` says what Anthropic's API does with reasoning that was made behind
     something else than a request holds ahead of it: "error" refuses the
     request, "drop" leaves it out and counts it in `dropped`.
@@ -60,7 +74,7 @@ class FakeModel:
 
     def __init__(self, script=None, *, ttl=300, clock=None, min_tokens=64, binds=None):
         self.script, self.ttl, self.min_tokens = script, ttl, min_tokens
-        self.binds, self.dropped = binds, 0
+        self.binds, self.dropped, self.refused = binds, 0, 0
         self.clock = clock or (lambda: 0.0)
         self.bodies: list[dict] = []
         self.paths: list[str] = []
@@ -171,6 +185,9 @@ class FakeModel:
                 texts += [
                     p.get("text", "") for p in content or () if isinstance(p, dict)
                 ]
+        if "claude" in str(body.get("model")) and marks(body) > 4:
+            self.refused += 1
+            return 400, {"error": {"message": TOO_MANY.format(marks(body))}}
         made = self._decide(body, texts)
         if made.get("status"):
             return made["status"], {"error": {"message": made.get("error", "refused")}}
@@ -272,7 +289,16 @@ class FakeModel:
         self.bodies.append(body)
         self.paths.append(path)
         self.headers.append(dict(headers or {}))
-        texts, blocks, marks = [], [], []
+        if marks(body) > 4:
+            self.refused += 1
+            return 400, {
+                "type": "error",
+                "error": {
+                    "type": "invalid_request_error",
+                    "message": TOO_MANY.format(marks(body)),
+                },
+            }
+        texts, blocks, marked = [], [], []
         for message in body["messages"]:
             content = message.get("content")
             if isinstance(content, str):
@@ -286,7 +312,7 @@ class FakeModel:
                 # A mark may stand on the block, or on one within a result.
                 blocks.append([message["role"], unmarked(block)])
                 if blocks[-1][1] != block:
-                    marks.append(len(blocks) - 1)
+                    marked.append(len(blocks) - 1)
         head = [body.get("tools"), body.get("system"), body.get("output_config")]
         head = unmarked(head)
         if self.binds:
@@ -300,7 +326,7 @@ class FakeModel:
                     },
                 }
             self.dropped += len(blocks) - len(kept)
-            marks = [k for k, i in enumerate(kept) if i in set(marks)]
+            marked = [k for k, i in enumerate(kept) if i in set(marked)]
             blocks = [blocks[i] for i in kept]
         made = self._decide(body, texts)
         if made.get("status"):
@@ -309,9 +335,9 @@ class FakeModel:
                 "error": {"message": made.get("error", "refused")},
             }
         if "cache_control" in body and blocks:
-            marks.append(len(blocks) - 1)
-        meter = self._meter(head, blocks, marks[-1] if marks else None, marks)
-        if not marks:
+            marked.append(len(blocks) - 1)
+        meter = self._meter(head, blocks, marked[-1] if marked else None, marked)
+        if not marked:
             meter["read"] = meter["write"] = 0
         usage = {
             "input_tokens": meter["total"] - meter["read"] - meter["write"],

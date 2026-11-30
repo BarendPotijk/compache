@@ -535,6 +535,15 @@ def has_cache_mark(body: Any) -> bool:
     return bool(_marks_in(body))
 
 
+def _marked_if_room(body: dict, mark: dict, mark_last) -> dict:
+    """A request with a cache mark on its last piece, where it has room for one more.
+
+    A request takes four marks, and an application may use them all. What it marked is then
+    what a request after this one reads, so it goes out with those alone.
+    """
+    return body if _marks_in(body) >= _MOST_MARKS else mark_last(body, mark)
+
+
 def _marked_at_end(body: dict, ahead: dict, said: dict, mark_last) -> dict:
     """A request with a cache mark of ours at the end of its conversation. The same request where it takes none.
 
@@ -1098,7 +1107,8 @@ class OpenAIChat:
         """The conversation continued past its answer by one short user message.
 
         A keep-warm ping is this with a full stop and one token of output: it
-        reads what the answer's request left in the cache and adds the answer.
+        reads what the answer's request left in the cache and adds the answer,
+        where the request has room for the mark that takes.
         """
         out = {
             k: v
@@ -1108,7 +1118,8 @@ class OpenAIChat:
         out["messages"] = [*body["messages"], {"role": "assistant", "content": answer}]
         model = str(body.get("model") or "")
         if "claude" in model or "anthropic" in model:
-            out = cls._mark_last(out, body.get("cache_control") or _CACHE)
+            mark = body.get("cache_control") or _CACHE
+            out = _marked_if_room(out, mark, cls._mark_last)
         out["messages"] = [*out["messages"], {"role": "user", "content": text}]
         key = (
             "max_completion_tokens" if "max_completion_tokens" in out else "max_tokens"
@@ -1610,7 +1621,7 @@ class Anthropic:
         out = {k: v for k, v in body.items() if k not in ("stream", "cache_control")}
         out["messages"] = [*body["messages"], {"role": "assistant", "content": answer}]
         # The answer is the last thing worth caching: the short message after it is not.
-        out = cls._mark_last(out, body.get("cache_control") or _CACHE)
+        out = _marked_if_room(out, body.get("cache_control") or _CACHE, cls._mark_last)
         out["messages"] = [*out["messages"], {"role": "user", "content": text}]
         out["max_tokens"] = limit
         return out

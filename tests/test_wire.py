@@ -690,6 +690,34 @@ class RewriteTests(unittest.TestCase):
             gemini["contents"][-2], {"role": "model", "parts": [{"text": "x"}]}
         )
 
+    def test_a_ping_marks_its_answer_only_where_the_request_has_room(self):
+        """A request takes four cache marks, and an application may use them all."""
+        mark = {"type": "ephemeral", "ttl": "1h"}
+        block = {"type": "text", "text": "More.", "cache_control": mark}
+        for own in range(5):
+            with self.subTest(marks=own):
+                claude = copy.deepcopy(CLAUDE)
+                claude["system"] = [*claude["system"], *[block] * max(0, own - 1)]
+                if own:
+                    claude["messages"][2]["content"][0]["cache_control"] = mark
+                ping = wire.Anthropic.follow_up(claude, "Thirty days.", ".", 1)
+                self.assertEqual(len(wire._marks(ping)), min(own + 1, 4))
+                answer = ping["messages"][-2]["content"]
+                if own < 4:
+                    self.assertEqual(answer[0]["cache_control"], {"type": "ephemeral"})
+                else:
+                    self.assertEqual(answer, "Thirty days.")
+                # What the application marked is as it was.
+                self.assertEqual(ping["system"], claude["system"])
+                self.assertEqual(ping["messages"][:-2], claude["messages"])
+                chat = copy.deepcopy(CHAT)
+                chat["model"] = "anthropic/claude-haiku-5.5"
+                chat["messages"][0]["content"] = [block] * own or "Answer."
+                ping = wire.OpenAIChat.follow_up(chat, "Thirty days.", ".", 1)
+                said = json.dumps(ping).count('"cache_control"')
+                self.assertEqual(said, min(own + 1, 4))
+                self.assertEqual(ping["messages"][:-2], chat["messages"])
+
     def test_a_schema_is_found_and_replaced_where_each_api_keeps_it(self):
         schema = {"type": "object", "properties": {"answer": {"type": "string"}}}
         wider = {"type": "object", "properties": {"answer": {}, "more": {}}}
