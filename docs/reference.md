@@ -12,7 +12,7 @@ Use `compache <command> --help` for the full option list in your installation. T
 | Import conversations | `compache pull SOURCE -o threads.jsonl.gz` | A local threads file. Sources, credentials and export formats are in the [trace guide](traces.md). |
 | Prepare labels | `compache packets threads.jsonl --sample 200 -o packets.jsonl` | Labeling inputs for up to 200 runs. Packets can contain conversation text. |
 | Validate a dataset | `compache check threads.jsonl --labels labels.jsonl` | Thread and label counts plus validation errors, if any. |
-| Fit and save | `compache fit train.jsonl --labels train-labels.jsonl --model MODEL -o policy.json` | The selected policy and training estimates. `--min-retention` accepts a fraction from 0 to 1 in this checkout. |
+| Fit and save | `compache fit train.jsonl --labels train-labels.jsonl --model MODEL -o policy.json` | The selected policy and training estimates. `--min-retention` accepts a fraction from 0 to 1, from 0.15.2 on. |
 | Evaluate a policy | `compache replay test.jsonl --labels test-labels.jsonl --policy policy.json -o replay.json` | A comparison on unseen threads. `-o` includes detailed replay data. |
 | Open a scenario in the calculator | `compache profile threads.jsonl --model MODEL --policy policy.json` | Measured workload parameters and a shareable calculator URL. |
 | Send traffic through a proxy | `compache proxy --policy policy.json` | Local HTTP proxy on port 8787 by default. [Route a client to it](integrations.md#the-proxy). |

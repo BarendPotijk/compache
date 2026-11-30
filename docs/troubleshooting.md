@@ -38,4 +38,4 @@ Replay models both policies at the trace timestamps. Check the model, currency u
 
 ## The CLI rejects an option from these docs
 
-Run `compache --version` and `compache fit --help`. Use `python -m compache fit --help` to check the Python environment running your app. For example, the published 0.15.1 CLI predates `--min-retention`. Install this checkout with `python -m pip install -e .` from the repository root to follow the examples for this revision.
+Run `compache --version` and `compache fit --help`. Use `python -m compache fit --help` to check the Python environment running your app. For example, releases before 0.15.2 predate `--min-retention`: upgrade with `python -m pip install -U compache`. For a revision after the latest release, install the checkout with `python -m pip install -e .` from the repository root.
