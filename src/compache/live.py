@@ -1870,16 +1870,18 @@ class Live:
             self._stand_down(conversation, number, now)
         if conversation.session is None:
             body = plain = self._written(conversation, dialect, body)
-        marked = plain
+        marked, ours = plain, False
         if conversation.session is not None:
             marked = dialect.with_cache_mark(plain)
+            # With a mark of ours at its end, the provider holds all of the conversation.
+            ours = marked is not plain
             marked = dialect.with_boundaries(marked, conversation.pending.marks)
             marked = self._asking(conversation, dialect, marked)
         wrote = known = None
         if send is not None and self._keeps_warm(conversation):
             try:
                 known = {}
-                wrote = wire.prefix(dialect, body, scan.model, known=known)
+                wrote = wire.prefix(dialect, body, scan.model, known=known, ours=ours)
             except Exception:
                 # Without it nothing says that the cache holds, and no ping goes out.
                 logger.warning("compache: a request was not hashed", exc_info=True)
@@ -2130,9 +2132,10 @@ class Live:
         if not taken.conversation:
             self.tell(
                 "unmarked",
-                "keep-warm pings are held back where an application marks only its "
-                "instructions or tools for the cache: its conversation is not in the cache, "
-                "and a ping would write it there for no request to read",
+                "keep-warm pings are held back for a conversation that is not in the "
+                "provider's cache: its request took no cache mark at its end, as where the "
+                "application's own marks leave no room for one more, and a ping would write "
+                "it there for no request to read",
             )
             return False
         try:

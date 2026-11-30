@@ -1134,6 +1134,13 @@ class PingTests(unittest.TestCase):
             self.assertIsNone(quiet.pinger)
 
 
+def wire_marks(body) -> list:
+    """Where a request's cache marks stand."""
+    from compache import wire
+
+    return wire._marks(body)
+
+
 def pinging():
     """A policy for users who are back after the cache would have expired: one ping keeps it."""
     threads = []
@@ -1281,20 +1288,123 @@ class StableCacheTests(unittest.TestCase):
         app.turn("Question 2?", passage(2))
         self.assertEqual(self.away(), 1)
 
-    def test_where_only_the_instructions_are_marked_no_ping_writes_the_conversation(
+    def test_where_only_the_instructions_are_marked_the_conversation_is_cached_too(
         self,
     ):
         mark = {"type": "ephemeral"}
         app = self.app(
             "marked", system=[{"type": "text", "text": SYSTEM, "cache_control": mark}]
         )
+        for n in range(1, 4):
+            app.turn(f"Question {n}?", passage(n))
+            self.assertEqual(self.away(), 1)
+        self.assertEqual(self.live.stats["pings_held"], 0)
+        # Its own mark is as it was, and a return reads what the ping before it kept.
+        sent = self.model.bodies[-2]
+        self.assertEqual(sent["system"][0]["cache_control"], mark)
+        self.assertIn("cache_control", sent["messages"][-1]["content"][-1])
+        self.assertGreater(app.seen[-2]["usage"]["cache_read_input_tokens"], 1000)
+        # And it is held to what it sent like any other.
+        with self.assertLogs("compache", "WARNING") as logged:
+            app.system = [{**app.system[0], "text": f"{SYSTEM} Be brief."}]
+            app.turn("Question 4?", passage(4))
+            self.assertEqual(self.away(), 0)
+        self.assertIn("the instructions changed", logged.output[0])
+
+    def test_where_marks_leave_no_room_no_ping_writes_the_conversation(self):
+        mark = {"type": "ephemeral"}
+        block = {"type": "text", "text": SYSTEM, "cache_control": mark}
+        app = self.app(
+            "full",
+            system=[block, block, block],
+            tools=[{**CLAUDE_SEARCH, "cache_control": mark}],
+        )
         with self.assertLogs("compache", "WARNING") as logged:
             for n in range(1, 4):
                 app.turn(f"Question {n}?", passage(n))
                 self.assertEqual(self.away(), 0)
-        self.assertIn("marks only its instructions or tools", logged.output[0])
+        self.assertIn("leave no room for one more", logged.output[0])
         self.assertEqual(self.live.stats["pings_held"], 3)
         self.assertEqual(self.live.tokens["cache_write"], 0)
+        self.assertEqual(len(wire_marks(self.model.bodies[-1])), 4)
+
+    def test_an_application_that_marks_its_conversation_is_held_to_what_it_marked(
+        self,
+    ):
+        """One that marks its question, and cuts down what a tool returned once it has gone on."""
+
+        def searching_twice(request):
+            found = 0
+            for message in reversed(request["body"]["messages"]):
+                content = message["content"]
+                if isinstance(content, str) or content[0]["type"] == "text":
+                    break
+                found += message["role"] == "user"
+            if found < 2:
+                return {"text": "", "tool": ("search_docs", {"query": f"q{found}"})}
+            return {"text": "Answer."}
+
+        self.model.script = searching_twice
+        mark = {"type": "ephemeral"}
+        app = self.app("own")
+        question = {
+            "type": "text",
+            "text": f"Question? {passage(0)}",
+            "cache_control": mark,
+        }
+        app.messages.append({"role": "user", "content": [question]})
+        while True:
+            content, stop = app.call()
+            app.messages.append({"role": "assistant", "content": content})
+            if stop != "tool_use":
+                break
+            for message in app.messages:
+                for block in message["content"]:
+                    if block["type"] == "tool_result":
+                        block["content"] = block["content"][:200]
+            calls = [block for block in content if block["type"] == "tool_use"]
+            found = passage(len(app.messages))
+            results = [
+                {"type": "tool_result", "tool_use_id": call["id"], "content": found}
+                for call in calls
+            ]
+            app.messages.append({"role": "user", "content": results})
+        self.assertEqual(len(self.model.bodies), 3)
+        # Its requests leave with its own mark alone, which holds them up to its question. What
+        # it changed stood behind that and was never in the cache: no change to it.
+        for sent in self.model.bodies:
+            self.assertEqual(wire_marks(sent), [("messages", 0, "content", 0)])
+        (conversation,) = self.live.conversations()
+        self.assertTrue(conversation.within)
+        with self.assertNoLogs("compache", "WARNING"):
+            self.assertEqual(self.away(), 1)
+        self.assertEqual(self.live.stats["pings"], 1)
+        self.assertEqual(self.live.stats["pings_held"], 0)
+
+    def test_marks_are_counted_one_by_one_where_a_message_holds_several(self):
+        """Claude over Chat Completions: the instructions are a message, which may hold four."""
+        mark = {"type": "ephemeral"}
+        block = {"type": "text", "text": SYSTEM, "cache_control": mark}
+        for held, pings in ((1, 1), (3, 1), (4, 0)):
+            with self.subTest(marks=held):
+                model = self.model = FakeModel(looping, clock=self.clock)
+                live = self.live = Live(self.policy, clock=self.clock)
+                app = ChatApp(live, model, thread="chat", name="claude-sonnet-5-5")
+                app.messages = [{"role": "system", "content": [block] * held}]
+                said = self.assertNoLogs if pings else self.assertLogs
+                with said("compache", "WARNING") as logged:
+                    for n in range(1, 4):
+                        app.turn(f"Question {n}?", passage(n))
+                        self.assertEqual(self.away(), pings)
+                self.assertEqual(live.stats["pings_held"], 3 * (1 - pings))
+                sent = json.dumps(model.bodies[-1]["messages"][1:])
+                self.assertEqual(sent.count('"cache_control"'), pings)
+                self.assertEqual(model.bodies[-1]["messages"][0], app.messages[0])
+                if pings:
+                    self.assertGreater(live.tokens["cache_read"], 1000)
+                else:
+                    self.assertEqual(len(logged.output), 1)
+                    self.assertIn("leave no room for one more", logged.output[0])
 
     def test_a_ping_asks_for_the_schema_its_request_went_out_with(self):
         """A note may ride in a reply as a property of the application's own JSON schema."""
@@ -1456,7 +1566,10 @@ class LifetimeTests(unittest.TestCase):
         before = json.dumps(body)
         live.exchange("/v1/messages", body, send, thread="own")
         self.assertEqual(json.dumps(body), before)
-        self.assertEqual(self.marks(sent[0]), [{"type": "ephemeral", "ttl": "1h"}])
+        # Its own on its instructions, and ours on the conversation behind them.
+        hour = {"type": "ephemeral", "ttl": "1h"}
+        self.assertEqual(self.marks(sent[0]), [hour, hour])
+        self.assertIn("cache_control", sent[0]["messages"][-1]["content"][-1])
 
     def test_a_provider_that_refuses_it_is_asked_for_its_default(self):
         def refusing(request):

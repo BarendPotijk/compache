@@ -527,14 +527,40 @@ class RewriteTests(unittest.TestCase):
         self.assertEqual([b.get("text") for b in last], ["And claims?", "NOTE"])
         self.assertEqual(["cache_control" in b for b in last], [True, False])
         self.assertNotIn("cache_control", json.dumps(CLAUDE))
-        # An application's own marks are left as they are.
+        # An application that marks only what opens its requests gets ours on its conversation,
+        # and keeps its own as they are.
+        mark = {"type": "ephemeral", "ttl": "1h"}
         own = {
             **CLAUDE,
-            "system": [
-                {"type": "text", "text": "x", "cache_control": {"type": "ephemeral"}}
-            ],
+            "system": [{"type": "text", "text": "x", "cache_control": mark}],
+            "tools": [{**CLAUDE["tools"][0], "cache_control": mark}],
         }
-        self.assertIs(wire.Anthropic.with_cache_mark(own), own)
+        ended = wire.Anthropic.with_cache_mark(own)
+        self.assertEqual(
+            wire._marks(ended),
+            [("tools", 0), ("system", 0), ("messages", 4, "content", 0)],
+        )
+        self.assertEqual(
+            (ended["system"], ended["tools"]), (own["system"], own["tools"])
+        )
+        self.assertEqual(
+            ended["messages"][-1]["content"][0]["cache_control"], {"type": "ephemeral"}
+        )
+        # One that marks its conversation itself is left as it is, wherever its mark stands.
+        within = copy.deepcopy(own)
+        within["messages"][2]["content"][0]["cache_control"] = mark
+        self.assertIs(wire.Anthropic.with_cache_mark(within), within)
+        deep = copy.deepcopy(CLAUDE)
+        deep["messages"][2]["content"][0]["content"] = [
+            {"type": "text", "text": PASSAGE, "cache_control": mark}
+        ]
+        self.assertIs(wire.Anthropic.with_cache_mark(deep), deep)
+        # So is one with a mark for the whole request, and one whose marks leave no room.
+        whole = {**own, "cache_control": mark}
+        self.assertIs(wire.Anthropic.with_cache_mark(whole), whole)
+        block = {"type": "text", "text": "y", "cache_control": mark}
+        full = {**own, "system": [*own["system"], block, block]}
+        self.assertIs(wire.Anthropic.with_cache_mark(full), full)
         # Chat Completions: only a model that has to be told is told.
         self.assertIs(wire.OpenAIChat.with_cache_mark(CHAT), CHAT)
         claude = wire.OpenAIChat.with_cache_mark(
@@ -554,6 +580,21 @@ class RewriteTests(unittest.TestCase):
             wire.OpenAIChat.with_cache_mark(text)["messages"][0]["content"],
             [{"type": "text", "text": "Hi", "cache_control": {"type": "ephemeral"}}],
         )
+        # There the instructions are the messages that open the conversation.
+        system = [{"type": "text", "text": "Answer.", "cache_control": mark}]
+        led = {
+            **CHAT,
+            "model": "anthropic/claude-haiku-5.5",
+            "messages": [{"role": "system", "content": system}, *CHAT["messages"][1:]],
+        }
+        ended = wire.OpenAIChat.with_cache_mark(led)
+        self.assertEqual(ended["messages"][0], led["messages"][0])
+        self.assertIn("cache_control", ended["messages"][-1]["content"][-1])
+        said = copy.deepcopy(led)
+        said["messages"][1]["content"] = [
+            {"type": "text", "text": "How long?", "cache_control": mark}
+        ]
+        self.assertIs(wire.OpenAIChat.with_cache_mark(said), said)
         self.assertEqual(
             wire.OpenAIChat.with_note(CHAT, "NOTE")["messages"][-1],
             {"role": "user", "content": "NOTE"},
@@ -886,8 +927,16 @@ SAID = {
 }
 
 
-def hashed(path, body, **more):
-    return wire.prefix(wire.dialect_for(path), body, wire.model_of(path), **more)
+def hashed(path, body, ours=None, **more):
+    """A request as its provider's cache reads it.
+
+    As an application wrote it, which goes out with a mark of ours where it takes one, unless
+    `ours` says whether one stands at its end.
+    """
+    dialect = wire.dialect_for(path)
+    if ours is None:
+        ours = dialect.with_cache_mark(body) is not body
+    return wire.prefix(dialect, body, wire.model_of(path), ours=ours, **more)
 
 
 class PrefixTests(unittest.TestCase):
@@ -1020,15 +1069,22 @@ class PrefixTests(unittest.TestCase):
         self,
     ):
         mark = {"type": "ephemeral"}
+        # As it goes out, a request without a mark leaves nothing in the cache.
+        sent = hashed("/v1/messages", CLAUDE, ours=False)
+        self.assertEqual((sent.kept, sent.conversation), (0, False))
+        # As an application wrote it, a mark of ours will stand at its end: all of it.
         plain = hashed("/v1/messages", CLAUDE)
-        # Without a mark of the application's, ours will stand at the end: all of it.
         self.assertEqual(plain.kept, len(plain.hashes))
+        self.assertTrue(plain.conversation)
+        # So it will where the application marks only what opens its request.
         ahead = copy.deepcopy(CLAUDE)
         ahead["system"][0]["cache_control"] = mark
-        ahead = hashed("/v1/messages", ahead)
+        ahead["tools"][0]["cache_control"] = mark
+        ours = hashed("/v1/messages", ahead)
+        self.assertEqual(ours.kept, len(ours.hashes))
+        ahead = hashed("/v1/messages", ahead, ours=False)
         self.assertEqual(ahead.kept, ahead.opens[-1])
         self.assertFalse(ahead.conversation)
-        self.assertTrue(plain.conversation)
         # What is rewritten behind the last mark is not in the cache, and so no change to it.
         rewritten = {
             **CLAUDE,
@@ -1036,25 +1092,44 @@ class PrefixTests(unittest.TestCase):
         }
         self.assertTrue(hashed("/v1/messages", rewritten).begins_with(ahead))
         self.assertFalse(hashed("/v1/messages", rewritten).begins_with(plain))
+        self.assertFalse(hashed("/v1/messages", rewritten).begins_with(ours))
+        # A mark within the conversation is the application's own way of caching it: up to there.
         inside = copy.deepcopy(CLAUDE)
         inside["messages"][2]["content"][0]["cache_control"] = mark
         inside = hashed("/v1/messages", inside)
         self.assertEqual(inside.kept, inside.opens[-1] + 5)
+        # The word with nothing behind it is no mark, on a piece or on the request.
+        empty = copy.deepcopy(CLAUDE)
+        empty["messages"][2]["content"][0]["cache_control"] = None
+        empty["cache_control"] = None
+        self.assertEqual(hashed("/v1/messages", empty, ours=False).kept, 0)
+        empty = hashed("/v1/messages", empty)
+        self.assertEqual(empty.kept, len(empty.hashes))
+        # Four marks ahead of the conversation leave no room for ours.
+        full = copy.deepcopy(CLAUDE)
+        block = {"type": "text", "text": "More.", "cache_control": mark}
+        full["system"] = [{**full["system"][0], "cache_control": mark}, block, block]
+        full["tools"][0]["cache_control"] = mark
+        full = hashed("/v1/messages", full)
+        self.assertEqual((full.kept, full.conversation), (full.opens[-1], False))
         # One mark for the whole request stands on its last piece, whatever else is marked.
         whole = copy.deepcopy(CLAUDE)
         whole["system"][0]["cache_control"] = mark
-        whole = hashed("/v1/messages", {**whole, "cache_control": mark})
-        self.assertEqual(whole.kept, len(whole.hashes))
+        for own in (True, False):
+            held = hashed("/v1/messages", {**whole, "cache_control": mark}, ours=own)
+            self.assertEqual(held.kept, len(held.hashes))
         # A provider that caches by itself holds all of it, whatever is marked.
         chat = copy.deepcopy(CHAT)
         chat["messages"][0]["content"] = [
             {"type": "text", "text": "Answer.", "cache_control": mark}
         ]
-        alone = hashed("/v1/chat/completions", chat)
+        alone = hashed("/v1/chat/completions", chat, ours=False)
         self.assertEqual(alone.kept, len(alone.hashes))
-        claude = hashed("/v1/chat/completions", {**chat, "model": "claude-sonnet-5-5"})
-        self.assertEqual(claude.kept, claude.opens[-1])
-        self.assertFalse(claude.conversation)
+        claude = {**chat, "model": "claude-sonnet-5-5"}
+        sent = hashed("/v1/chat/completions", claude, ours=False)
+        self.assertEqual((sent.kept, sent.conversation), (sent.opens[-1], False))
+        written = hashed("/v1/chat/completions", claude)
+        self.assertEqual(written.kept, len(written.hashes))
 
     def test_what_stands_at_the_end_for_one_request_only_does_not_have_to_come_again(
         self,
