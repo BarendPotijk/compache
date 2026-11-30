@@ -1828,6 +1828,152 @@ class ToolPingTests(unittest.TestCase):
                 app.call()
                 self.assertIsNotNone(live.next_ping_at(), "planned anew")
 
+    @staticmethod
+    def away(live, clock, model, seconds) -> int:
+        """Let time pass while a tool runs or nobody is there. Returns the pings that went out."""
+        sent, until = len(model.bodies), clock.at + seconds
+        for _ in range(10):
+            due = live.next_ping_at()
+            if due is None or due > until:
+                break
+            clock.at = max(clock.at, due)
+            live.tick()
+        clock.at = until
+        return len(model.bodies) - sent
+
+    def prompts(self, shape, kept=None, count=3, stream=False):
+        """Prompts whose second tool runs for five minutes, with 400 seconds between them.
+
+        Returns the pings that went out while each tool ran and after each answer, and the `Live`.
+        """
+        clock = Clock()
+        model = FakeModel(worker(1_000), clock=lambda: clock.at)
+        kept = kept or policy(rounds=None, ratio=None, tool_pings=1, user_pings=1)
+        live = compache.Live(kept, clock=clock)
+        app = Agent(live, shape(clock), model, thread="session", stream=stream)
+        tool, user = [], []
+        for n in range(count):
+            app.shape.ask(f"Task {n}")
+            for k in range(3):
+                _, calls = app.call()
+                if k == 1:
+                    tool.append(self.away(live, clock, model, 300))
+                clock.at += 4
+                app.made += 1
+                app.shape.answer([(call, result(app.made)) for call, _ in calls])
+            model.script = lambda request: {"text": "Done."}
+            app.call()
+            model.script = worker(1_000)
+            user.append(self.away(live, clock, model, 400))
+        return tool, user, live, model
+
+    def test_on_every_api_a_harness_that_only_adds_to_its_conversation_has_its_pings(
+        self,
+    ):
+        for shape in SHAPES:
+            for stream in (False, True):
+                with self.subTest(shape=shape.__name__, stream=stream):
+                    tool, user, live, _ = self.prompts(
+                        lambda clock: shape(), stream=stream
+                    )
+                    self.assertEqual((tool, user), ([1, 1, 1], [1, 1, 1]))
+                    self.assertEqual(live.stats["pings_held"], 0)
+
+    def test_a_harness_that_keeps_to_what_it_sent_has_all_its_pings(self):
+        class Steady(Claude):
+            """What differs from call to call here is nothing that a cache goes by."""
+
+            def __init__(self, clock):
+                super().__init__()
+                self.calls = 0
+
+            def body(self, stream):
+                self.calls += 1
+                body = super().body(stream)
+                mark = {"type": "ephemeral"}
+                body["system"] = [
+                    {
+                        "type": "text",
+                        "text": f"x-anthropic-billing-header: cch={self.calls:05x};",
+                    },
+                    {
+                        "type": "text",
+                        "text": "You are an agent.",
+                        "cache_control": mark,
+                    },
+                ]
+                late = {
+                    "name": f"late_{self.calls}",
+                    "input_schema": {"type": "object"},
+                }
+                body["tools"] = [*body["tools"], {**late, "defer_loading": True}]
+                body["metadata"] = {"user_id": f"request-{self.calls}"}
+                last = body["messages"][-1]
+                if isinstance(last["content"], list):
+                    blocks = [*last["content"]]
+                    blocks[-1] = {**blocks[-1], "cache_control": mark}
+                    body["messages"][-1] = {**last, "content": blocks}
+                return body
+
+        tool, user, live, _ = self.prompts(Steady)
+        self.assertEqual((tool, user), ([1, 1, 1], [1, 1, 1]))
+        self.assertEqual(live.stats["pings_held"], 0)
+
+    def test_what_changes_with_every_prompt_costs_the_pings_between_prompts_only(self):
+        class Timed(Claude):
+            """Its instructions say when the prompt came that it is working on."""
+
+            def __init__(self, clock):
+                super().__init__()
+                self.clock, self.stamp = clock, ""
+
+            def ask(self, text):
+                self.stamp = f"{self.clock.at:.0f}"
+                super().ask(text)
+
+            def body(self, stream):
+                said = f"You are an agent. It is {self.stamp}."
+                return {**super().body(stream), "system": said}
+
+        with self.assertLogs("compache", "WARNING") as logged:
+            tool, user, live, _ = self.prompts(Timed)
+        # While a prompt is worked on its requests begin as the one before, and a tool's wait is kept.
+        self.assertEqual(tool, [1, 1, 1])
+        # After its first answer nothing had shown how it returns.
+        self.assertEqual(user, [1, 0, 0])
+        self.assertEqual(live.stats["pings_held"], 2)
+        self.assertEqual(len(logged.output), 1)
+        self.assertIn("the instructions changed", logged.output[0])
+
+    def test_what_changes_with_every_request_gets_no_ping_at_all(self):
+        class Ticking(Claude):
+            """Its instructions say what time it is, to the second."""
+
+            def __init__(self, clock):
+                super().__init__()
+                self.clock = clock
+
+            def body(self, stream):
+                said = f"You are an agent. It is {self.clock.at:.0f}."
+                return {**super().body(stream), "system": said}
+
+        with self.assertLogs("compache", "WARNING"):
+            tool, user, live, model = self.prompts(Ticking)
+        self.assertEqual((tool, user), ([0, 0, 0], [0, 0, 0]))
+        self.assertEqual((live.stats["pings"], live.stats["pings_held"]), (0, 6))
+        self.assertEqual(live.stats["physical_calls"], len(model.bodies))
+
+    def test_what_compache_leaves_out_itself_holds_no_ping_back(self):
+        class Plain(Claude):
+            def __init__(self, clock):
+                super().__init__()
+
+        trimming = policy(rounds=1, ratio=0.0, tool_pings=1, user_pings=1)
+        tool, user, live, model = self.prompts(Plain, trimming)
+        self.assertTrue(any(noticed(body["messages"]) for body in model.bodies))
+        self.assertEqual((tool, user), ([1, 1, 1], [1, 1, 1]))
+        self.assertEqual(live.stats["pings_held"], 0)
+
     def test_after_an_answer_the_same_request_goes_out_once_more(self):
         """A further message would have the provider leave reasoning out, and miss its own cache."""
         clock = Clock()
@@ -2109,3 +2255,266 @@ class StreamTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ThreadTests(unittest.TestCase):
+    """Anthropic's message threads keep the conversation at the provider: a request is passed on as it is."""
+
+    def test_create_and_continue_go_out_untouched(self):
+        live = compache.Live(policy(rounds=1))
+        tools = [{"name": "read", "input_schema": {"type": "object"}}]
+        create = {
+            "model": "claude-sonnet-5-5",
+            "max_tokens": 64,
+            "system": "You read files.",
+            "tools": tools,
+            "thread": {"type": "create"},
+            "messages": [
+                {"role": "user", "content": "Read them"},
+                *[
+                    m
+                    for k in range(1, 6)
+                    for m in (
+                        {
+                            "role": "assistant",
+                            "content": [
+                                {
+                                    "type": "tool_use",
+                                    "id": f"toolu_{k:020d}ab",
+                                    "name": "read",
+                                    "input": {},
+                                }
+                            ],
+                        },
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "tool_result",
+                                    "tool_use_id": f"toolu_{k:020d}ab",
+                                    "content": result(k),
+                                }
+                            ],
+                        },
+                    )
+                ],
+            ],
+        }
+        cont = {
+            "model": "claude-sonnet-5-5",
+            "max_tokens": 64,
+            "thread": {"type": "continue", "previous_message_id": "msg_1"},
+            "messages": [{"role": "user", "content": "And now?"}],
+        }
+        for body in (create, cont):
+            seen = []
+
+            def send(payload):
+                seen.append(payload)
+                return live_module.Result(
+                    200,
+                    json={
+                        "id": "msg_2",
+                        "type": "message",
+                        "role": "assistant",
+                        "model": "claude-sonnet-5-5",
+                        "content": [{"type": "text", "text": "Done."}],
+                        "stop_reason": "end_turn",
+                        "usage": {"input_tokens": 10, "output_tokens": 2},
+                    },
+                )
+
+            live.exchange("/v1/messages", body, send, thread="threaded")
+            self.assertEqual(len(seen), 1)
+            self.assertIs(seen[0], body)
+        self.assertEqual(live.stats["passed_through"], 2)
+
+
+class WarmTests(unittest.TestCase):
+    """Requests that only warm the cache, as Anthropic documents and agents send between prompts."""
+
+    def play(self, warm):
+        clock = Clock(1_900_000_000.0)
+        live = compache.Live(policy(rounds=2, ratio=0.0), clock=clock)
+        sent, messages = [], []
+        tools = [{"name": "read", "input_schema": {"type": "object"}}]
+
+        def send(payload):
+            sent.append(payload)
+            limit = payload.get("max_tokens")
+            if limit is not None and limit <= 1:
+                content, stop = [], "max_tokens"
+            elif state["k"] < 5:
+                state["n"] += 1
+                content = [
+                    {
+                        "type": "tool_use",
+                        "id": f"toolu_{state['n']:020d}ab",
+                        "name": "read",
+                        "input": {},
+                    }
+                ]
+                stop = "tool_use"
+            else:
+                content, stop = [{"type": "text", "text": "Done."}], "end_turn"
+            return live_module.Result(
+                200,
+                json={
+                    "id": f"msg_{len(sent)}",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": "claude-sonnet-5-5",
+                    "content": content,
+                    "stop_reason": stop,
+                    "usage": {
+                        "input_tokens": 100,
+                        "cache_read_input_tokens": 0,
+                        "cache_creation_input_tokens": 0,
+                        "output_tokens": 0 if not content else 5,
+                    },
+                },
+            )
+
+        state = {"k": 0, "n": 0}
+        base = {
+            "model": "claude-sonnet-5-5",
+            "max_tokens": 64,
+            "system": "You read files.",
+            "tools": tools,
+        }
+        mark = 0
+        for prompt in range(3):
+            messages.append({"role": "user", "content": f"Prompt {prompt}"})
+            for k in range(6):
+                state["k"] = k
+                body = {**base, "messages": json.loads(json.dumps(messages))}
+                reply = live.exchange("/v1/messages", body, send, thread="warmed").json
+                messages.append({"role": "assistant", "content": reply["content"]})
+                for block in reply["content"]:
+                    if block["type"] == "tool_use":
+                        messages.append(
+                            {
+                                "role": "user",
+                                "content": [
+                                    {
+                                        "type": "tool_result",
+                                        "tool_use_id": block["id"],
+                                        "content": result(len(messages)),
+                                    }
+                                ],
+                            }
+                        )
+                clock.at += 5
+            clock.at += 200
+            if warm and prompt < 2:
+                for limit in (0, 1):
+                    mark = len(sent)
+                    again = {
+                        **base,
+                        "max_tokens": limit,
+                        "messages": json.loads(json.dumps(messages[:-1])),
+                    }
+                    live.exchange("/v1/messages", again, send, thread="warmed")
+                    # One request each, never asked again as written.
+                    self.assertEqual(len(sent), mark + 1)
+                    clock.at += 30
+        return live, [b for b in sent if b.get("max_tokens", 64) > 1]
+
+    def test_a_warm_request_goes_out_once_and_leaves_no_trace(self):
+        plain, unwarmed = self.play(warm=False)
+        live, warmed = self.play(warm=True)
+        self.assertEqual(live.stats["warmed"], 4)
+        self.assertEqual(live.stats["turns"], plain.stats["turns"])
+        self.assertEqual(live.stats["fell_back"], 0)
+        # What the application's own requests became is the same with and without them.
+        self.assertEqual(
+            [json.dumps(b, sort_keys=True) for b in warmed],
+            [json.dumps(b, sort_keys=True) for b in unwarmed],
+        )
+
+
+class ListedTests(unittest.TestCase):
+    """GPT-6.2 and later drop the reasoning behind an earlier item that was changed, not behind one taken out."""
+
+    class Sol(Codex):
+        model = "gpt-6.2-sol"
+
+    def run_agent(self, files=10, fetch_at=None):
+        def script(request):
+            items = request["body"]["input"]
+            shown = [i for i in items if i.get("type") == "function_call_output"]
+            listed = [i for i in items if i.get("role") == "developer"]
+            fetched = [i for i in shown if '"handle"' in str(i.get("output"))]
+            seen = len(shown) - len(fetched)
+            if listed:
+                seen += len(NOTICE.findall(listed[0]["content"][0]["text"]))
+            if fetch_at is not None and seen == fetch_at and listed and not fetched:
+                handle = NOTICE.search(listed[0]["content"][0]["text"]).group()
+                return {"text": "", "tool": (REOPEN, {"reference": handle})}
+            if seen < files:
+                return {
+                    "text": f"Reading {seen + 1}.",
+                    "tool": ("read", {"file": seen}),
+                    "reasoning": "thinking",
+                    "thinking": 20,
+                }
+            return {"text": "All done."}
+
+        clock = Clock(1_980_000_000.0)
+        model = FakeModel(script, clock=clock, min_tokens=0)
+        live = compache.Live(policy(rounds=2, ratio=0.0), clock=clock)
+        agent = Agent(live, self.Sol(), model, clock=clock, thread="sol")
+        said = agent.run("Read them all")
+        return said, model, agent
+
+    def test_cleared_results_are_left_out_whole_and_listed_at_the_end(self):
+        said, model, agent = self.run_agent()
+        self.assertEqual(said, "All done.")
+        mine = agent.shape.said
+        cut = [
+            b
+            for b in model.bodies
+            if any(
+                i.get("role") == "developer" for i in b["input"] if isinstance(i, dict)
+            )
+        ]
+        self.assertTrue(cut)
+        for body in model.bodies:
+            items = body["input"]
+            listed = [
+                i for i in items if isinstance(i, dict) and i.get("role") == "developer"
+            ]
+            kept = [i for i in items if i not in listed]
+            # Nothing that is left was changed: every item is one the application sent, as it sent it.
+            for item in kept:
+                self.assertIn(item, mine)
+            # Every reasoning item that is left still leads to what it said.
+            for k, item in enumerate(kept):
+                if item.get("type") == "reasoning":
+                    self.assertTrue(
+                        kept[k + 1].get("type", "").endswith("_call")
+                        or kept[k + 1].get("role") == "assistant"
+                    )
+            if listed:
+                self.assertIs(items[-1], listed[0])
+                handles = NOTICE.findall(listed[0]["content"][0]["text"])
+                self.assertTrue(handles)
+                calls = {
+                    i.get("call_id") for i in kept if i.get("type") == "function_call"
+                }
+                outputs = {
+                    i.get("call_id")
+                    for i in kept
+                    if i.get("type") == "function_call_output"
+                }
+                self.assertEqual(calls, outputs)
+        tools = model.bodies[-1]["tools"]
+        self.assertIn(
+            "listed at the end",
+            [t for t in tools if t["name"] == REOPEN][0]["description"],
+        )
+
+    def test_what_was_cleared_can_be_read_again(self):
+        said, model, agent = self.run_agent(fetch_at=6)
+        self.assertEqual(said, "All done.")
+        self.assertGreaterEqual(agent.live.stats["reopened"], 1)

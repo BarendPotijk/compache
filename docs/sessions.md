@@ -22,8 +22,8 @@ due = session.complete(turn, "Friday.", usage={"prompt_tokens": 42, "completion_
 | Call | What it does |
 |---|---|
 | `session.prepare(question, retrieved)` | Returns the request for this turn. `turn.parts` are its parts in order, `turn.messages` the same as chat messages, `turn.archived_ids` the parts replaced by a short notice |
-| `session.complete(turn, answer, usage=...)` | Records the answer and returns when a ping is due. `usage` is the provider's usage object or dict. With it the session tracks real sizes and stops pinging a cache that no longer hits |
-| `session.ping()` | When the timer fires: the request to send with the smallest output the provider allows, or `None` if the ping is no longer worth sending |
+| `session.complete(turn, answer, usage=...)` | Records the answer and returns when a ping is due. `usage` is the provider's usage object or dict. With it the session tracks real sizes and stops pinging a cache that no longer hits. `changed=True` says that your application sent something else than before, so that a miss is its own doing and no sign of a cache that fails |
+| `session.ping()` | When the timer fires: the request to send with the smallest output the provider allows, or `None` if the ping is no longer worth sending. That is also so after a turn that came with other instructions or tools than the turn before it: what it left in the cache is not known to be read again |
 | `session.ping_sent(at=..., usage=...)` | Records the ping. More pings follow only when its usage shows the cache was read |
 | `session.reopen(reference)` | Answers the model's `reopen` tool call with the archived text |
 

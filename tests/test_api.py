@@ -555,6 +555,61 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(reopened["text"].startswith("An observed final answer."))
         self.assertEqual(session.reopen("no such thing")["status"], "not_found")
 
+    def test_no_ping_follows_a_turn_that_opened_with_other_instructions(self):
+        """A session never sees a request. It goes by the instructions and tools it is told of."""
+
+        def played(changed):
+            session = fitted().session("own")
+            at, said, dues = 1_000_000.0, "Be brief.", []
+            for k in range(1, 6):
+                # The third turn comes with other instructions, and the ones after it keep those.
+                said = "Be brief. Today is Tuesday." if k >= 3 else said
+                turn = session.prepare(
+                    f"Describe item {k}.",
+                    [f"Unique document {k}. " + "x " * 1000],
+                    at=at,
+                    system_prompt=said,
+                )
+                read = 0 if k in (1, 3) else turn.tokens - 600
+                usage = {
+                    "input_tokens": 12,
+                    "output_tokens": 300,
+                    "cache_read_input_tokens": read,
+                    "cache_creation_input_tokens": turn.tokens - 12 - read,
+                }
+                due = session.complete(
+                    turn, ANSWER, at=at + 30, usage=usage, changed=changed and k == 3
+                )
+                ping = session.ping(at=due) if due is not None else None
+                dues.append((due is not None, ping is not None))
+                if ping is not None:
+                    kept = {
+                        "input_tokens": 8,
+                        "output_tokens": 1,
+                        "cache_read_input_tokens": ping.tokens - 8,
+                        "cache_creation_input_tokens": 0,
+                    }
+                    session.ping_sent(at=due, usage=kept)
+                at += 400
+            return dues
+
+        # Told that the application changed its request, the session holds one wait's ping back.
+        self.assertEqual(
+            played(True),
+            [(True, True), (True, True), (True, False), (True, True), (True, True)],
+        )
+        # Not told, it takes a cache that was not read for one that fails, and plans no more.
+        self.assertEqual(
+            played(False),
+            [
+                (True, True),
+                (True, True),
+                (False, False),
+                (False, False),
+                (False, False),
+            ],
+        )
+
     def test_conversations_that_open_at_the_same_moment_all_get_the_policy(self):
         policy = compache.Policy(fitted().artifact)
         made = compache.api.CacheBreakChecker

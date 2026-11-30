@@ -38,7 +38,7 @@ If you want a coding agent to configure compache in an application, install the 
 | `compache stats` | What was saved, per agent and model. For Claude Code's status line: `"statusLine": {"type": "command", "command": "compache stats claude --line"}` in its settings |
 | `compache doctor` | Whether it works here, and what it can be used with |
 
-`wrap` starts a proxy on a free local port, starts the agent with its base URL set to it, and says at the end what the session cost and what it would have cost. No file of the agent's is changed, and a session that began with compache goes on without it, or the other way round. Where the agent's own settings or command line name a server, such as a gateway, requests go on to that. Where a project's file names another one, or a key is none of the provider's own, nothing is sent until `--upstream URL` says where. Gemini CLI takes a base URL once its settings say how it signs in (`/auth`). On a subscription nothing is billed by the token: what is saved there is room in the window and in the plan's limits.
+`wrap` starts a proxy on a free local port, starts the agent with its base URL set to it, and says at the end what the session cost and what it would have cost. No file of the agent's is changed, and a session that began with compache goes on without it, or the other way round. compache's own messages go to `~/.compache/<agent>/compache.log` while the agent has the terminal. Where the agent's own settings or command line name a server, such as a gateway, requests go on to that. Where a project's file names another one, or a key is none of the provider's own, nothing is sent until `--upstream URL` says where. Gemini CLI takes a base URL once its settings say how it signs in (`/auth`). On a subscription nothing is billed by the token: what is saved there is room in the window and in the plan's limits.
 
 ## What it does
 
@@ -49,7 +49,7 @@ If you want a coding agent to configure compache in an application, install the 
 | The cache has expired | They become a notice at once: everything has to be paid for again anyway |
 | What the model reasoned before | Goes with the results of its time. It is sent again with every call and takes as much room as they do. Claude only takes it back behind what it was made behind, so a cut takes all that stands behind it |
 | The model needs one after all | It calls `reopen`. The agent never sees the call, and what it fetched stays in view until it is old. Once it fetches the same again, or goes round with tools of its own for what it no longer sees, results stay twice as long in this conversation |
-| A tool takes longer than the cache lives | If the policy schedules a ping, a short-output request attempts to refresh the cached prefix |
+| A tool takes longer than the cache lives | If the policy schedules a ping, a short-output request refreshes the cached prefix, as long as the agent's requests begin as the one before them did |
 | Somebody is back after a break | Shared instructions and tools can still hit a longer-lived cache entry when the provider supports it and the policy selected that lifetime |
 
 How many rounds of results stay, when a cut pays, how many pings and which lifetimes are learned. A cut leaves a cache mark where the next one will begin, so the provider still reads what comes ahead of it.

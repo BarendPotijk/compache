@@ -12,7 +12,7 @@ Use `compache <command> --help` for the full option list in your installation. T
 | Import conversations | `compache pull SOURCE -o threads.jsonl.gz` | A local threads file. Sources, credentials and export formats are in the [trace guide](traces.md). |
 | Prepare labels | `compache packets threads.jsonl --sample 200 -o packets.jsonl` | Labeling inputs for up to 200 runs. Packets can contain conversation text. |
 | Validate a dataset | `compache check threads.jsonl --labels labels.jsonl` | Thread and label counts plus validation errors, if any. |
-| Fit and save | `compache fit train.jsonl --labels train-labels.jsonl --model MODEL -o policy.json` | The selected policy and training estimates. `--min-retention` accepts a fraction from 0 to 1 in this checkout. |
+| Fit and save | `compache fit train.jsonl --labels train-labels.jsonl --model MODEL -o policy.json` | The selected policy and training estimates. `--min-retention` accepts a fraction from 0 to 1, from 0.15.2 on. |
 | Evaluate a policy | `compache replay test.jsonl --labels test-labels.jsonl --policy policy.json -o replay.json` | A comparison on unseen threads. `-o` includes detailed replay data. |
 | Open a scenario in the calculator | `compache profile threads.jsonl --model MODEL --policy policy.json` | Measured workload parameters and a shareable calculator URL. |
 | Send traffic through a proxy | `compache proxy --policy policy.json` | Local HTTP proxy on port 8787 by default. [Route a client to it](integrations.md#the-proxy). |
@@ -57,6 +57,7 @@ Agent replays report `cost_per_1000_calls`. For either planner, read the normali
 |---|---|
 | `client.compache.stats["calls"]` | Model calls seen at the application boundary of the wrapped client. |
 | `client.compache.stats["physical_calls"]` | Dispatches made through the Compache transport, including refusals, retries, reopen calls, labeling calls and pings. |
+| `client.compache.stats["pings_held"]` | Keep-warm pings that fell due and were not sent, because the conversation's cache was not stable. |
 | `client.compache.tokens` | Aggregated input, cache-read, cache-write and output counts from receipts, plus an estimate of tokens left out. Cache reads and writes are portions of input. |
 | `compache stats RECORD` | Costs from recorded usage and known prices, using provider-reported cost when available for a priced model. Its full-history comparison is an estimate. |
 

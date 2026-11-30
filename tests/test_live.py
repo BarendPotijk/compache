@@ -507,6 +507,7 @@ class ClaudeApp:
 
     def __init__(self, live, model, *, thread=None, stream=False):
         self.live, self.model, self.thread, self.stream = live, model, thread, stream
+        self.system, self.tools = SYSTEM, [CLAUDE_SEARCH]
         self.messages = []
         self.seen = []
 
@@ -514,8 +515,8 @@ class ClaudeApp:
         body = {
             "model": "claude-sonnet-5-5",
             "max_tokens": 1024,
-            "system": SYSTEM,
-            "tools": [CLAUDE_SEARCH],
+            "system": self.system,
+            "tools": self.tools,
             "messages": copy.deepcopy(self.messages),
         }
         if self.stream:
@@ -1131,6 +1132,236 @@ class PingTests(unittest.TestCase):
         for quiet in (Live(), Live(fitted())):
             start_pings(quiet)
             self.assertIsNone(quiet.pinger)
+
+
+def pinging():
+    """A policy for users who are back after the cache would have expired: one ping keeps it."""
+    threads = []
+    for i in range(4):
+        runs = []
+        for n in range(1, 7):
+            at = 1_780_000_000 + n * 400
+            runs.append(
+                {
+                    "started_at": at,
+                    "ended_at": at + 5,
+                    "input": "Next?",
+                    "retrievals": [passage(n)],
+                    "output": "Done.",
+                }
+            )
+        threads.append({"thread_id": f"p{i}", "runs": runs})
+    return compache.fit(
+        threads,
+        model="claude-sonnet-5-5",
+        system_prompt=SYSTEM,
+        share_headers=False,
+        lifetimes=(),
+    )
+
+
+class StableCacheTests(unittest.TestCase):
+    """A ping goes out only where the request after it will read what it kept warm.
+
+    Every request is hashed as the provider's cache reads it. An application whose request
+    begins with all that its request before had left in the cache sends its conversation again
+    as it stood, and its cache holds.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.policy = pinging()
+
+    def setUp(self):
+        self.assertEqual(self.policy.max_pings, 1)
+        self.clock = Clock(1_840_000_000.0)
+        self.model = FakeModel(claude_looping, clock=self.clock)
+        self.live = Live(self.policy, clock=self.clock)
+
+    def app(self, thread, **more):
+        app = ClaudeApp(self.live, self.model, thread=thread)
+        vars(app).update(more)
+        return app
+
+    def away(self, seconds=400) -> int:
+        """Let a user be away for a while. Returns how many pings went out meanwhile."""
+        sent, until = len(self.model.bodies), self.clock.at + seconds
+        for _ in range(10):
+            due = self.live.next_ping_at()
+            if due is None or due > until:
+                break
+            self.clock.at = max(self.clock.at, due)
+            self.live.tick()
+        self.clock.at = until
+        return len(self.model.bodies) - sent
+
+    def test_instructions_that_change_with_every_turn_get_no_ping(self):
+        app, sent = self.app("clock"), []
+        with self.assertLogs("compache", "WARNING") as logged:
+            for n in range(1, 4):
+                app.system = f"{SYSTEM} It is {self.clock.at:.0f} now."
+                app.turn(f"Question {n}?", passage(n))
+                sent.append(self.away())
+        # After its first turn nothing had shown anything, and its cache counted as holding.
+        self.assertEqual(sent, [1, 0, 0])
+        self.assertEqual(self.live.stats["pings"], 1)
+        self.assertEqual(self.live.stats["pings_held"], 2)
+        told = [line for line in logged.output if "held back" in line]
+        self.assertEqual(len(told), 1, "said once")
+        self.assertIn("the instructions changed", told[0])
+        # From the turn on that begins as the one before it, its pings are back.
+        for n in range(4, 6):
+            app.turn(f"Question {n}?", passage(n))
+            sent.append(self.away())
+        self.assertEqual(sent[3:], [1, 1])
+        self.assertEqual(self.live.stats["pings_held"], 2)
+        # And the turn after a ping reads what it kept.
+        usage = app.seen[-2]["usage"]
+        self.assertGreater(usage["cache_read_input_tokens"], 1000)
+
+    def test_a_tool_list_that_changes_once_costs_the_pings_of_one_wait(self):
+        app, sent = self.app("tools"), []
+        with self.assertLogs("compache", "WARNING") as logged:
+            for n in range(1, 6):
+                if n == 3:
+                    app.tools = [
+                        CLAUDE_SEARCH,
+                        {**CLAUDE_SEARCH, "name": "search_more"},
+                    ]
+                app.turn(f"Question {n}?", passage(n))
+                sent.append(self.away())
+        self.assertEqual(sent, [1, 1, 0, 1, 1])
+        self.assertEqual(self.live.stats["pings_held"], 1)
+        self.assertIn("the tools changed", logged.output[0])
+
+    def test_a_new_conversation_goes_by_those_that_opened_as_it_does(self):
+        other = [{**CLAUDE_SEARCH, "name": "look_up"}]
+        steady = self.app("steady-1")
+        for n in range(1, 3):
+            steady.turn(f"Question {n}?", passage(n))
+            self.assertEqual(self.away(), 1)
+        shifting = self.app("shifting-1", tools=other)
+        with self.assertLogs("compache", "WARNING"):
+            for n in range(1, 3):
+                shifting.system = f"{SYSTEM} It is {self.clock.at:.0f} now."
+                shifting.turn(f"Question {n}?", passage(n + 10))
+                self.away()
+        held = self.live.stats["pings_held"]
+        self.assertEqual(held, 1)
+        # One that opens as the steady one did has its ping from its first turn on.
+        again = self.app("steady-2")
+        again.turn("Question 1?", passage(21))
+        self.assertEqual(self.away(), 1)
+        # One with the tools of the other, and instructions never seen, has none.
+        late = self.app("shifting-2", tools=other, system=f"{SYSTEM} It is later now.")
+        late.turn("Question 1?", passage(31))
+        self.assertEqual(self.away(), 0)
+        self.assertEqual(self.live.stats["pings_held"], held + 1)
+        # One that opens like nothing before goes by the last that was seen of its model.
+        new = self.app(
+            "new", tools=[{**CLAUDE_SEARCH, "name": "find"}], system="Answer."
+        )
+        new.turn("Question 1?", passage(41))
+        self.assertEqual(self.away(), 0)
+        # And by itself as soon as it has shown how it returns.
+        new.turn("Question 2?", passage(42))
+        self.assertEqual(self.away(), 1)
+
+    def test_a_ping_goes_out_only_as_the_request_before_it_went_out(self):
+        app = self.app("as-sent")
+        app.turn("Question 1?", passage(1))
+        (conversation,) = self.live.conversations()
+        dialect, plain, answer, send = conversation.last
+        conversation.last = dialect, {**plain, "system": "Other words."}, answer, send
+        with self.assertLogs("compache", "WARNING") as logged:
+            self.assertEqual(self.away(), 0)
+        self.assertIn("did not begin as the request it follows", logged.output[0])
+        self.assertEqual(self.live.stats["pings_held"], 1)
+        # The next turn is none the worse for it.
+        app.turn("Question 2?", passage(2))
+        self.assertEqual(self.away(), 1)
+
+    def test_where_only_the_instructions_are_marked_no_ping_writes_the_conversation(
+        self,
+    ):
+        mark = {"type": "ephemeral"}
+        app = self.app(
+            "marked", system=[{"type": "text", "text": SYSTEM, "cache_control": mark}]
+        )
+        with self.assertLogs("compache", "WARNING") as logged:
+            for n in range(1, 4):
+                app.turn(f"Question {n}?", passage(n))
+                self.assertEqual(self.away(), 0)
+        self.assertIn("marks only its instructions or tools", logged.output[0])
+        self.assertEqual(self.live.stats["pings_held"], 3)
+        self.assertEqual(self.live.tokens["cache_write"], 0)
+
+    def test_a_ping_asks_for_the_schema_its_request_went_out_with(self):
+        """A note may ride in a reply as a property of the application's own JSON schema."""
+        schema = {
+            "type": "object",
+            "properties": {"answer": {"type": "string"}},
+            "required": ["answer"],
+            "additionalProperties": False,
+        }
+        asked = {"name": "answer", "strict": True, "schema": schema}
+
+        def script(request):
+            wanted = request["body"]["response_format"]["json_schema"]["schema"]
+            said = {key: "none" for key in wanted["properties"]}
+            return {"text": json.dumps({**said, "answer": f"Answer {request['n']}."})}
+
+        model = FakeModel(script, clock=self.clock)
+        with tempfile.TemporaryDirectory() as tmp:
+            live = Live(
+                self.policy, record=tmp, sample=1.0, notes="inline", clock=self.clock
+            )
+            self.live, self.model = live, model
+            messages = [{"role": "system", "content": SYSTEM}]
+            for n in range(1, 4):
+                messages.append(
+                    {"role": "user", "content": f"Question {n}? {passage(n)}"}
+                )
+                body = {
+                    "model": "gpt-6-luna",
+                    "messages": list(messages),
+                    "response_format": {"type": "json_schema", "json_schema": asked},
+                }
+                reply = live.exchange(
+                    "/v1/chat/completions", body, model.send(), thread="schema"
+                ).json
+                said = reply["choices"][0]["message"]["content"]
+                self.assertEqual(list(json.loads(said)), ["answer"])
+                messages.append({"role": "assistant", "content": said})
+                sent = model.bodies[-1]["response_format"]
+                self.assertNotEqual(sent, body["response_format"])
+                self.assertEqual(self.away(), 1)
+                self.assertEqual(model.bodies[-1]["response_format"], sent)
+            self.assertEqual(live.stats["pings_held"], 0)
+            self.assertGreater(live.tokens["cache_read"], 1000)
+
+    def test_a_conversation_whose_ping_was_held_back_is_let_go_like_any_other(self):
+        app = self.app("left")
+        with self.assertLogs("compache", "WARNING"):
+            for n in range(1, 3):
+                app.system = f"{SYSTEM} It is {self.clock.at:.0f} now."
+                app.turn(f"Question {n}?", passage(n))
+                self.away()
+        self.assertEqual(self.live.stats["pings_held"], 1)
+        self.assertIsNone(self.live.next_ping_at())
+        self.assertEqual(self.live._warm, {})
+        # Nobody goes on with it for hours: the next request of another finds it gone.
+        self.clock.at += 3 * 3600
+        self.app("other").turn("Question 1?", passage(9))
+        self.assertEqual({c.named for c in self.live.conversations()}, {"other"})
+
+    def test_a_policy_without_pings_hashes_nothing(self):
+        live = Live(fitted(), clock=self.clock)
+        app = ClaudeApp(live, self.model, thread="quiet")
+        app.turn("Question 1?", passage(1))
+        (conversation,) = live.conversations()
+        self.assertIsNone(conversation.written)
+        self.assertIsNone(live.next_ping_at())
 
 
 class LifetimeTests(unittest.TestCase):
@@ -1763,3 +1994,118 @@ class NoticeTests(unittest.TestCase):
                     f'[You {seen} this in full. Cleared since: reopen("ctx:'
                 )
             )
+
+
+class SweepTests(unittest.TestCase):
+    """What is kept of conversations stays bounded, in time and in size."""
+
+    def conversation(self, live, name, clock, size=2000):
+        messages = [{"role": "user", "content": f"{name}: " + "word " * size}]
+        live.exchange(
+            "/v1/chat/completions",
+            {"model": "claude-sonnet-5-5", "messages": messages},
+            FakeModel().send(),
+            thread=name,
+        )
+
+    def test_a_conversation_nobody_goes_on_with_is_let_go(self):
+        clock = Clock(1_950_000_000.0)
+        live = Live(fitted(), clock=clock)
+        self.conversation(live, "old", clock)
+        clock.at += 3 * 3600
+        self.conversation(live, "new", clock)
+        named = {c.named for c in live.conversations()}
+        self.assertEqual(named, {"new"})
+        self.assertNotIn("old", live._latest)
+
+    def test_one_whose_pings_are_over_is_not_kept_for_them(self):
+        clock = Clock(1_955_000_000.0)
+        live = Live(pinging(), clock=clock)
+        app = ClaudeApp(live, FakeModel(claude_looping, clock=clock), thread="failed")
+        app.turn("Question 1?", passage(1))
+        (conversation,) = live.conversations()
+        self.assertIsNotNone(live.next_ping_at())
+        # Its ping failed, and nobody comes back to it.
+        conversation.pings_off = True
+        self.assertIsNone(live.next_ping_at())
+        clock.at += 3 * 3600
+        self.conversation(live, "new", clock)
+        self.assertEqual({c.named for c in live.conversations()}, {"new"})
+        self.assertNotIn(id(conversation), live._warm)
+
+    def test_the_oldest_go_first_where_they_hold_too_much(self):
+        clock = Clock(1_960_000_000.0)
+        live = Live(fitted(), clock=clock, max_bytes=30_000)
+        for k in range(6):
+            self.conversation(live, f"c{k}", clock, size=2000)
+            clock.at += 61
+        named = sorted(c.named for c in live.conversations())
+        self.assertLess(len(named), 6)
+        self.assertIn("c5", named)
+        self.assertNotIn("c0", named)
+        self.assertLessEqual(sum(c.size for c in live.conversations()), 30_000 + 12_000)
+
+
+class SharedTests(unittest.TestCase):
+    """Workers behind a load balancer, or functions, take turns of one conversation."""
+
+    @staticmethod
+    def quick(gap=30.0, chats=10, turns=10):
+        """A policy fitted on users who come back within the cache's lifetime."""
+        threads, labels = [], []
+        for c in range(chats):
+            at, runs = 1_700_000_000.0, []
+            for t in range(turns):
+                runs.append(
+                    {
+                        "started_at": at,
+                        "ended_at": at + 6,
+                        "input": f"Chat {c}, question {t}?",
+                        "retrievals": [passage(t)],
+                        "output": "It says the supplier carries the cost.",
+                    }
+                )
+                labels.append({"thread_id": f"t{c}", "run": t + 1, "needs": []})
+                at += 6 + gap
+            threads.append({"thread_id": f"t{c}", "runs": runs})
+        return compache.fit(
+            threads, labels, model="claude-sonnet-5-5", lifetimes=(), ping_counts=(0,)
+        )
+
+    def play(self, policy, workers, gap=30.0, turns=10):
+        clock = Clock(1_970_000_000.0)
+        model = FakeModel(looping, clock=clock)
+        lives = [Live(policy, clock=clock) for _ in range(workers)]
+        apps = [
+            ChatApp(live, model, thread="shared", name="claude-sonnet-5-5")
+            for live in lives
+        ]
+        messages = []
+        for n in range(1, turns + 1):
+            app = apps[(n - 1) % workers]
+            app.messages = messages
+            app.turn(f"Question {n}?", passage(n))
+            messages = app.messages
+            clock.at += gap
+        return sum(
+            reply["usage"]["prompt_tokens_details"]["cached_tokens"]
+            for app in apps
+            for reply in app.seen
+        ), model
+
+    def test_workers_that_take_turns_read_what_the_others_left(self):
+        policy = self.quick()
+        alone, _ = self.play(policy, 1)
+        shared, model = self.play(policy, 3)
+        # Each worker reaches the requests the others sent, so the cache is read as with one.
+        self.assertGreaterEqual(shared, 0.98 * alone)
+
+    def test_how_likely_the_cache_is_alive_follows_the_fitted_returns(self):
+        from compache.optimizer.distribution import alive_chance
+
+        for policy, low, high in ((self.quick(), 0.95, 1.0), (fitted(), 0.0, 0.05)):
+            policy.session("x")
+            compiled = policy._compiled
+            found = alive_chance(compiled.forecast, policy.spec, 3)
+            self.assertGreaterEqual(found, low)
+            self.assertLessEqual(found, high)

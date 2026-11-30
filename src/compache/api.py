@@ -16,6 +16,7 @@ from .errors import ContractError
 from .models import cache_lifetimes, model_spec, pricing
 from .optimizer.cache_breaks import CacheBreakChecker, CacheScope
 from .optimizer.contracts import ModelSpec, number, seconds
+from .optimizer.distribution import alive_chance
 from .optimizer.parts import Request, Source
 from .optimizer.recovery import reopen as _reopen
 from .optimizer.replay import arm_costs, replay_workload
@@ -755,6 +756,12 @@ class Session:
         self._history: list[Source] = []
         self._run = 0
         self._pending = None
+        # What the latest answered turn opened with, and the one being answered, as hashes.
+        self._opened = self._opening = None
+        # Whether the latest turn opened with the instructions and tools of the turn before it: a
+        # cache is read only behind what opens a request. A host that sees the requests themselves
+        # knows more than their instructions and tools, and says here what it saw.
+        self.steady = True
 
     def copy(self) -> Session | None:
         """The session as it stands, for a conversation that branches. None where it cannot be copied."""
@@ -814,14 +821,23 @@ class Session:
         return parts
 
     def prepare(
-        self, question: str, retrieved=(), *, at=None, system_prompt=None, tools=None
+        self,
+        question: str,
+        retrieved=(),
+        *,
+        at=None,
+        system_prompt=None,
+        tools=None,
+        uncertain: bool = False,
     ) -> Turn:
         """The request to send for a new user message and the text retrieved for it.
 
         Each retrieved item is text, or a dict with `text` and optionally
         `part_id`, `document_id`, `version` and `chunk_id`. An explicit part ID
         identifies this occurrence and must be unique in the thread. Call again with the same
-        arguments to retry a request that was never answered.
+        arguments to retry a request that was never answered. `uncertain` says that when the
+        request before went out is not known, as for a conversation met in the middle: the
+        policy then weighs how likely its users are back while the cache lives.
         """
         run = self._run + 1
         parts = [Source(f"{self.thread_id}:{run}:input", "input", run, question)]
@@ -829,15 +845,30 @@ class Session:
         if not isinstance(question, str):
             raise ContractError("a question and every retrieved item need text")
         request = self._request(run, parts)
+        system_prompt = self.system_prompt if system_prompt is None else system_prompt
+        tools = self.tools if tools is None else tools
+        more = {}
+        if uncertain and not self.policy.agentic:
+            compiled = self.policy._compiled
+            more["warm_chance"] = alive_chance(
+                compiled.forecast,
+                self.policy.spec,
+                run,
+                max_pings=compiled.options["max_pings"],
+                ping_lead_seconds=compiled.options["ping_lead_seconds"],
+            )
         plan = self._engine.prepare(
             request,
             started_at=time.time() if at is None else at,
-            system_prompt=self.system_prompt
-            if system_prompt is None
-            else system_prompt,
-            tools=self.tools if tools is None else tools,
+            system_prompt=system_prompt,
+            tools=tools,
+            **more,
         )
         self._pending = (request, tuple(parts))
+        # In the order they stand in: a cache goes by the bytes of what opens a request.
+        opens = json.dumps([system_prompt, tools], ensure_ascii=False, default=str)
+        self._opening = hash(opens)
+        self.steady = self._opened in (None, self._opening)
         view = plan.view
         return Turn(
             view.parts,
@@ -993,6 +1024,7 @@ class Session:
         last_usage=None,
         cited_part_ids=(),
         place=None,
+        changed: bool = False,
     ):
         """Record the answer to `turn`. Returns when the next ping is due, if one is.
 
@@ -1003,7 +1035,9 @@ class Session:
         several calls, `usage` is that of the first and `last_usage` that of
         the last: the first shows what the turn found cached, the last what it
         leaves there. If the host records which visible retrievals the answer
-        cited, pass their part IDs.
+        cited, pass their part IDs. `changed` says that the application sent
+        something else than it had sent before: a cache that this turn did not
+        read is then its own doing, and no sign that the cache has stopped hitting.
         """
         if self._pending is None or self._pending[0] is not turn.plan.request:
             raise ContractError("no prepared turn to complete")
@@ -1054,6 +1088,8 @@ class Session:
             cached = turn.tokens // spec.cache_block_tokens * spec.cache_block_tokens
             cacheable = spec.cache_ttl_seconds > 0 and cached >= spec.cache_min_tokens
             counters = {"reusable_input_tokens": cached if cacheable else 0}
+        if changed and not self.policy.agentic:
+            counters["intentional_change"] = True
         self._engine.complete(
             turn.plan,
             source,
@@ -1062,6 +1098,7 @@ class Session:
         )
         self._history.extend((*parts, source))
         self._run, self._pending = request.run_index, None
+        self._opened = self._opening
         return self.next_ping_at
 
     @property
@@ -1072,8 +1109,12 @@ class Session:
     def ping(self, *, at=None) -> Turn | None:
         """The request to send as a keep-warm ping, or None when it is no longer worth sending.
 
-        Send it with the smallest output the provider allows, then call `ping_sent`.
+        Send it with the smallest output the provider allows, then call `ping_sent`. None also
+        between two turns of which the second came with other instructions or tools than the
+        first: what it left in the cache is then not known to be read by the turn after it.
         """
+        if self._pending is None and not self.steady:
+            return None
         if not self._run and not self.policy.agentic:
             return None
         view = self._engine.ping_view(

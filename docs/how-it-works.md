@@ -47,7 +47,7 @@ The winner is the cheapest policy the fit priced on your threads. Keeping everyt
 | A ping comes back | Its usage shows whether the cache was read. If so, the next ping is priced again. If not, pinging stops for that wait |
 | The model asks for an archived part | The reopen tool returns the original text from the session's history |
 
-A request that should have hit the cache and read nothing suspends pings for that conversation and records which part of the prefix changed.
+A request that should have hit the cache and read nothing suspends pings for that conversation and records which part of the prefix changed. In the request path, a miss that the application's own change explains costs the pings of that one wait only.
 
 ## In the request path
 
@@ -60,6 +60,7 @@ A request that should have hit the cache and read nothing suspends pings for tha
 | Decide | A new user message: the session decides as above. Another call of the same turn, as in a tool loop: the decision stands, and what the tools returned joins the turn |
 | Rewrite a copy | Archived parts get their notice, and from the first notice on the model has a `reopen` tool. A notice says that its part was read in full: where a model only finds a reference, it takes what it wrote from the part for made up. A part no larger than its notice stays. Tool calls, images, thinking blocks and anything unknown stay as they were |
 | Read the reply | The model's `reopen` calls are answered and the model asked again, inside a stream too. A model still fetching after three rounds, or saying nothing, gets the application's own request instead, and a conversation where that happens twice is left alone. Of a turn with several calls, the first call's usage says what the turn found cached and the last call's what it leaves |
+| Ping | Only on a stable cache. Every request is hashed as the provider's cache reads it: the model and what is set for it, the tools, the instructions, then the conversation block by block, without the cache marks. A ping goes out where the application's latest request began with all that its request before had left in the cache, and where the ping begins as that request went out. A tool loop and a user's return are told apart: an application may keep to what it sent within a turn and not from one turn to the next. Until a conversation has shown how it returns, it goes by the conversations that opened as it does, and where none has, its cache counts as holding. Where an application marks only its instructions or tools for the cache, the conversation is not in it, and no ping is sent. A ping that is held back is counted in `pings_held`, what changed is said once in the log, and pings are back with the first request that keeps to what was sent |
 
 ## Agents
 
@@ -70,7 +71,7 @@ A turn of an agent is a loop of many calls, so there the unit is the call. `comp
 | What is decided | The newest rounds of tool results stay in full. Older ones become a notice, and the reasoning of finished turns goes with them, at the next call where that is cheaper at once (the cache has expired, or a long request is billed dearer), or where what goes is so many times as large as what would be written again behind it |
 | What is fitted | How many rounds, how many times, keep-warm pings while a tool runs and while a user is away, the cache lifetime, and whether instructions and tools get a longer one. Some 250 candidates, each priced on every recorded call by the provider's cache rules |
 | What has to stay | The requested share of observed calls that rely on earlier results must find them in view (80% by default). A call relies on a result where its reply repeats a line that only this tool returned. A call that does not find it is priced as fetching it back: one more call, and the result again |
-| Reasoning | Claude takes its reasoning back only behind what stood ahead of it when it was made. Where that has changed, the provider drops it or refuses the request. So a cut takes out all reasoning behind it, and what is reasoned after it stays. With other models the reasoning of the turn that goes on stays, whatever is cut |
+| Reasoning | Claude takes its reasoning back only behind what stood ahead of it when it was made. Where that has changed, the provider drops it or refuses the request. So a cut takes out all reasoning behind it, and what is reasoned after it stays. OpenAI from GPT-6.2 on drops the reasoning behind an item that was changed, and keeps it behind items taken out whole: there a cleared result leaves with its call, and a list at the end of the request names it. With other models the reasoning of the turn that goes on stays, whatever is cut |
 | Sizes | The provider's own count. What a request grew by belongs to the results that joined it, so text that is dense in tokens counts as dense. A result with a picture goes as a whole, and comes back with it |
 | Shared instructions | A conversation that begins while another has the same instructions and tools in the cache reads them |
 | Too little data | Under 200 calls, only the cut that public runs taught is priced, with every lifetime and number of pings |
