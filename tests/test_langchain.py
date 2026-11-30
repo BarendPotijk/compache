@@ -269,8 +269,11 @@ class OwnMarkTests(unittest.TestCase):
 
         live = live or compache.Live(policy(rounds=2))
         session = SimpleNamespace()
+        anew = given.get("anew", False)
         shown = SimpleNamespace(
-            _conversation=SimpleNamespace(session=session, lifetime=None)
+            _conversation=SimpleNamespace(
+                session=session, lifetime=None, asks_anew=anew
+            )
         )
         request = SimpleNamespace(
             model=ChatAnthropic(),
@@ -318,7 +321,16 @@ class OwnMarkTests(unittest.TestCase):
         # Four marks ahead of it leave no room for one more.
         system = SimpleNamespace(content=[block] * 4)
         self.assertIsNone(self.settings(system=system))
-        self.assertIsNotNone(self.settings(system=SimpleNamespace(content=[block] * 3)))
+
+    def test_an_agent_that_asks_its_question_anew_gets_no_mark_for_the_whole(self):
+        """Its next request asks the same question in other words: that mark would be paid for nothing."""
+        from types import SimpleNamespace
+
+        mark = {"type": "ephemeral"}
+        block = {"type": "text", "text": "You read files.", "cache_control": mark}
+        system = SimpleNamespace(content=[block])
+        self.assertIsNotNone(self.settings(system=system))
+        self.assertIsNone(self.settings(system=system, anew=True))
 
 
 @unittest.skipUnless(CLAUDE, "needs LangChain's Anthropic models")

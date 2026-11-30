@@ -257,7 +257,8 @@ def _settings(live: Live, shown, request, body: dict) -> dict | None:
     conversation = getattr(shown, "_conversation", None)
     if conversation is None or conversation.session is None:
         return None
-    if not _claude(request.model):
+    if not _claude(request.model) or conversation.asks_anew:
+        # A mark for the whole request would cache a question its next one asks in other words.
         return None
     ttl = _TTL.get(conversation.lifetime)
     whole, ahead, within = _marked(request, body)

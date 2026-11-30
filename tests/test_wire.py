@@ -753,6 +753,52 @@ class RewriteTests(unittest.TestCase):
         ):
             self.assertIs(dialect.with_cache_mark(body, beside=True), body)
 
+    def test_what_stands_before_the_question_is_marked_where_it_is_asked_anew(self):
+        """The next request asks this question in other words: what stands before it comes again."""
+        mark = {"type": "ephemeral", "ttl": "1h"}
+        head = wire.Anthropic.before_question(CLAUDE)
+        self.assertEqual(head["messages"], CLAUDE["messages"][:4])
+        marked = wire.Anthropic.with_cache_mark(CLAUDE, anew=True)
+        self.assertEqual(wire._marks(marked), [("messages", 3, "content", 0)])
+        self.assertEqual(marked["messages"][4], CLAUDE["messages"][4])
+        self.assertEqual(marked["messages"][:3], CLAUDE["messages"][:3])
+        # Its own mark in the conversation is its own way; nothing stands before a first question.
+        own = copy.deepcopy(CLAUDE)
+        own["messages"][3]["content"][0]["cache_control"] = mark
+        self.assertIs(wire.Anthropic.with_cache_mark(own, anew=True), own)
+        first = {**CLAUDE, "messages": CLAUDE["messages"][:1]}
+        self.assertIsNone(wire.Anthropic.before_question(first))
+        # A request that ends on what the assistant began to say asks no question.
+        begun = {**CLAUDE, "messages": CLAUDE["messages"][:4]}
+        self.assertIsNone(wire.Anthropic.before_question(begun))
+        self.assertIs(wire.Anthropic.with_cache_mark(first, anew=True), first)
+        # A ping that follows what stands before it ends on that answer, marked, and a full stop.
+        ping = wire.Anthropic.follow_up(head, None, ".", 1)
+        self.assertEqual(ping["messages"][:3], CLAUDE["messages"][:3])
+        self.assertEqual(wire._marks(ping), [("messages", 3, "content", 0)])
+        self.assertEqual(ping["messages"][4], {"role": "user", "content": "."})
+        self.assertEqual(ping["max_tokens"], 1)
+        # Chat Completions for Claude: the instructions open it, and what follows the question goes too.
+        chat = copy.deepcopy(CHAT)
+        chat["model"] = "anthropic/claude-haiku-5.5"
+        chat["messages"].append({"role": "system", "content": "Answer briefly."})
+        head = wire.OpenAIChat.before_question(chat)
+        self.assertEqual(head["messages"], chat["messages"][:5])
+        marked = wire.OpenAIChat.with_cache_mark(chat, anew=True)
+        self.assertEqual(
+            [("cache_control" in json.dumps(m)) for m in marked["messages"]],
+            [False, False, False, False, True, False, False],
+        )
+        self.assertEqual(marked["messages"][5:], chat["messages"][5:])
+        ping = wire.OpenAIChat.follow_up(head, None, ".", 1)
+        self.assertEqual(ping["messages"][-1], {"role": "user", "content": "."})
+        self.assertIn("cache_control", json.dumps(ping["messages"][-2]))
+        # Nothing stands before a first question without instructions.
+        alone = {**chat, "messages": [{"role": "user", "content": "Hi"}]}
+        self.assertIsNone(wire.OpenAIChat.before_question(alone))
+        # A model that caches by itself is told nothing.
+        self.assertIs(wire.OpenAIChat.with_cache_mark(CHAT, anew=True), CHAT)
+
     def test_a_ping_marks_its_answer_only_where_the_request_has_room(self):
         """A request takes four cache marks, and an application may use them all."""
         mark = {"type": "ephemeral", "ttl": "1h"}

@@ -20,6 +20,7 @@ import json
 from array import array
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import partial
 from operator import itemgetter
 from typing import Any, Iterable, Iterator
 
@@ -544,6 +545,18 @@ def _marked_if_room(body: dict, mark: dict, mark_last) -> dict:
     return body if _marks_in(body) >= _MOST_MARKS else mark_last(body, mark)
 
 
+def _marked_before(body: dict, mark: dict, before, mark_last) -> dict:
+    """A request with a cache mark on what stands before the question it ends on. The same request where nothing can take one."""
+    head = before(body)
+    if head is None:
+        return body
+    marked = mark_last(head, mark)
+    if marked is head:
+        return body
+    rest = body["messages"][len(head["messages"]) :]
+    return {**marked, "messages": [*marked["messages"], *rest]}
+
+
 def _marked_at_end(
     body: dict,
     ahead: dict,
@@ -939,12 +952,17 @@ class OpenAIChat:
 
     @classmethod
     def with_cache_mark(
-        cls, body: dict, beside: bool = False, told: dict | None = None
+        cls,
+        body: dict,
+        beside: bool = False,
+        told: dict | None = None,
+        anew: bool = False,
     ) -> dict:
         """Mark the end of the conversation as cacheable, for a model that has to be told.
 
         `beside` says to do so behind marks the application set within its conversation too,
-        and `told` learns where that was done.
+        and `told` learns where that was done. `anew` says that the application asks its
+        latest question in other words next time: what stands before it is marked instead.
         """
         model = str(body.get("model") or "")
         if "claude" not in model and "anthropic" not in model:
@@ -955,7 +973,24 @@ class OpenAIChat:
         )
         ahead = {"tools": body.get("tools"), "messages": messages[:lead]}
         said = {"messages": messages[lead:]}
-        return _marked_at_end(body, ahead, said, cls._mark_last, beside, told)
+        mark = cls._mark_last
+        if anew:
+            mark = partial(
+                _marked_before, before=cls.before_question, mark_last=cls._mark_last
+            )
+        return _marked_at_end(body, ahead, said, mark, beside, told)
+
+    @staticmethod
+    def before_question(body: dict) -> dict | None:
+        """The request without the question it ends on, and what follows that. None where nothing stands before it."""
+        messages = body.get("messages") or ()
+        at = max(
+            (at for at, m in enumerate(messages) if m.get("role") == "user"),
+            default=None,
+        )
+        if not at:
+            return None
+        return {**body, "messages": list(messages[:at])}
 
     @staticmethod
     def with_header_lifetime(body: dict, lifetime: float) -> dict:
@@ -1126,7 +1161,7 @@ class OpenAIChat:
         return {**body, "messages": [*body["messages"], turn, *answers]}
 
     @classmethod
-    def follow_up(cls, body: dict, answer: str, text: str, limit: int) -> dict:
+    def follow_up(cls, body: dict, answer: str | None, text: str, limit: int) -> dict:
         """The conversation continued past its answer by one short user message.
 
         A keep-warm ping is this with a full stop and one token of output: it
@@ -1138,7 +1173,9 @@ class OpenAIChat:
             for k, v in body.items()
             if k not in ("stream", "stream_options", "cache_control")
         }
-        out["messages"] = [*body["messages"], {"role": "assistant", "content": answer}]
+        # Without an answer the request ends on one already.
+        added = [] if answer is None else [{"role": "assistant", "content": answer}]
+        out["messages"] = [*body["messages"], *added]
         model = str(body.get("model") or "")
         if "claude" in model or "anthropic" in model:
             mark = body.get("cache_control") or _CACHE
@@ -1504,11 +1541,29 @@ class Anthropic:
 
     @classmethod
     def with_cache_mark(
-        cls, body: dict, beside: bool = False, told: dict | None = None
+        cls,
+        body: dict,
+        beside: bool = False,
+        told: dict | None = None,
+        anew: bool = False,
     ) -> dict:
         ahead = {"tools": body.get("tools"), "system": body.get("system")}
         said = {"messages": body.get("messages")}
-        return _marked_at_end(body, ahead, said, cls._mark_last, beside, told)
+        mark = cls._mark_last
+        if anew:
+            mark = partial(
+                _marked_before, before=cls.before_question, mark_last=cls._mark_last
+            )
+        return _marked_at_end(body, ahead, said, mark, beside, told)
+
+    @classmethod
+    def before_question(cls, body: dict) -> dict | None:
+        """The request without the question it ends on. None where nothing stands before it."""
+        at = cls._last_said(body)
+        messages = body.get("messages") or ()
+        if not at or messages[at].get("role") != "user":
+            return None
+        return {**body, "messages": list(messages[:at])}
 
     said_so_far = OpenAIChat.said_so_far
     with_inserted = OpenAIChat.with_inserted
@@ -1638,13 +1693,17 @@ class Anthropic:
         }
 
     @classmethod
-    def follow_up(cls, body: dict, answer: str, text: str, limit: int) -> dict | None:
+    def follow_up(
+        cls, body: dict, answer: str | None, text: str, limit: int
+    ) -> dict | None:
         thinking = body.get("thinking")
         if isinstance(thinking, dict) and thinking.get("budget_tokens"):
             # A thinking budget must fit under the output limit, so no short request is possible.
             return None
         out = {k: v for k, v in body.items() if k not in ("stream", "cache_control")}
-        out["messages"] = [*body["messages"], {"role": "assistant", "content": answer}]
+        # Without an answer the request ends on one already.
+        added = [] if answer is None else [{"role": "assistant", "content": answer}]
+        out["messages"] = [*body["messages"], *added]
         # The answer is the last thing worth caching: the short message after it is not.
         out = _marked_if_room(out, body.get("cache_control") or _CACHE, cls._mark_last)
         out["messages"] = [*out["messages"], {"role": "user", "content": text}]
@@ -2018,7 +2077,10 @@ class OpenAIResponses:
 
     @staticmethod
     def with_cache_mark(
-        body: dict, beside: bool = False, told: dict | None = None
+        body: dict,
+        beside: bool = False,
+        told: dict | None = None,
+        anew: bool = False,
     ) -> dict:
         return body
 
@@ -2492,7 +2554,10 @@ class Gemini:
 
     @staticmethod
     def with_cache_mark(
-        body: dict, beside: bool = False, told: dict | None = None
+        body: dict,
+        beside: bool = False,
+        told: dict | None = None,
+        anew: bool = False,
     ) -> dict:
         return body
 

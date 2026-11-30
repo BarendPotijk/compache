@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 import compache
-from compache import notes
+from compache import notes, wire
 from compache.live import Live, Result
 from compache.record import load, load_calls
 from compache.wrap import start_pings
@@ -1136,8 +1136,6 @@ class PingTests(unittest.TestCase):
 
 def wire_marks(body) -> list:
     """Where a request's cache marks stand."""
-    from compache import wire
-
     return wire._marks(body)
 
 
@@ -1724,6 +1722,8 @@ class OwnWayTests(unittest.TestCase):
         self.assertEqual(marks, [1, 2, 1, 1, 1, 1])
         self.assertGreater(len(live.conversations()), 1)
         self.assertTrue(all(c.rewrites for c in live.conversations()))
+        # It rewrote what its tools returned, not the question it asked.
+        self.assertFalse(any(c.asks_anew for c in live.conversations()))
         self.assertEqual((live.stats["pings"], live.stats["pings_held"]), (2, 0))
 
     def test_what_it_adds_to_a_question_for_one_request_is_not_marked(self):
@@ -1766,6 +1766,196 @@ class OwnWayTests(unittest.TestCase):
         self.assertIn("an earlier message changed", logged.output[0])
         self.assertGreater(min(read[3:]), 1000)
         self.assertEqual(len(live.conversations()), 1)
+
+
+class AsksAnewTests(unittest.TestCase):
+    """An application that puts what it found into its latest question, and keeps the question alone.
+
+    Its next request asks the question in other words, so the end of this one is never sent
+    again. What stands before the question is, and that is what is marked and kept warm.
+    """
+
+    MARK = {"type": "ephemeral"}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.steady, cls.pinging = steady(), pinging()
+
+    def setUp(self):
+        self.clock = Clock(1_840_000_000.0)
+
+        def answering(request):
+            if request["last"].strip() == ".":
+                # A ping asks for one token of output.
+                return {"text": "."}
+            return {"text": "It says the supplier carries the cost. " * 20}
+
+        self.model = FakeModel(answering, clock=self.clock)
+
+    def chat(self, live, thread="anew", turns=4, marks=True, away=400):
+        """Its turns, each a request and what pings followed it."""
+        said, played = [], []
+        system = [{"type": "text", "text": f"{SYSTEM} " + "Keep to it. " * 300}]
+        if marks:
+            system[0]["cache_control"] = self.MARK
+        for n in range(1, turns + 1):
+            asked = f"Question {n}?"
+            body = {
+                "model": "claude-sonnet-5-5",
+                "max_tokens": 1024,
+                "system": system,
+                "messages": [
+                    *copy.deepcopy(said),
+                    {"role": "user", "content": f"{passage(n)}\n\n{asked}"},
+                ],
+            }
+            if live is None:
+                reply = self.model.send("/v1/messages")(body).json
+            else:
+                send = self.model.send("/v1/messages")
+                reply = live.exchange("/v1/messages", body, send, thread=thread).json
+            sent = len(self.model.bodies)
+            said += [
+                {"role": "user", "content": asked},
+                {"role": "assistant", "content": reply["content"]},
+            ]
+            until = self.clock.at + away
+            for _ in range(10):
+                due = None if live is None else live.next_ping_at()
+                if due is None or due > until:
+                    break
+                self.clock.at = max(self.clock.at, due)
+                live.tick()
+            self.clock.at = until
+            played.append((self.model.bodies[sent - 1], self.model.bodies[sent:]))
+        return played
+
+    def test_what_stands_before_a_question_asked_anew_is_marked_and_kept_warm(self):
+        for thread in ("anew", None):
+            with self.subTest(thread=thread):
+                self.setUp()
+                live = Live(self.pinging, clock=self.clock)
+                played = self.chat(live, thread)
+                (first, _), *rest = played
+                # Its first request ends on a question nothing has shown to be asked anew.
+                self.assertEqual(wire_marks(first)[-1][1], len(first["messages"]) - 1)
+                for request, pings in rest:
+                    # From then on ours stands on the answer before the question.
+                    at = len(request["messages"]) - 2
+                    self.assertEqual(wire_marks(request)[-1][:2], ("messages", at))
+                    self.assertEqual(len(pings), 1)
+                    (ping,) = pings
+                    # The ping keeps that warm, and leaves out the question with what was found.
+                    self.assertEqual(len(ping["messages"]), at + 2)
+                    self.assertEqual(
+                        ping["messages"][-1], {"role": "user", "content": "."}
+                    )
+                    self.assertNotIn("Clause", json.dumps(ping["messages"]))
+                    self.assertEqual(wire_marks(ping)[-1][:2], ("messages", at))
+                self.assertTrue(
+                    all(c.asks_anew for c in live.conversations() if c.turns > 1)
+                )
+                # And the provider is taken to hold its request up to there, not its question.
+                latest = max(live.conversations(), key=lambda c: c.at)
+                request, _ = played[-1]
+                whole = wire.prefix(wire.Anthropic, request, "claude-sonnet-5-5")
+                self.assertEqual(latest.written.kept, len(whole.hashes) - 1)
+                self.assertEqual(self.model.refused, 0)
+                self.assertEqual(live.stats["pings_held"], 0)
+
+    def test_it_costs_less_than_the_application_alone(self):
+        """With users back after the cache expired and pings, and back before it without them."""
+        usage = []
+        real = self.model.messages
+
+        def metered(body, path="/v1/messages", headers=None):
+            status, reply = real(body, path, headers)
+            usage.append(reply["usage"])
+            return status, reply
+
+        def cost():
+            return sum(
+                u["input_tokens"]
+                + 1.25 * u["cache_creation_input_tokens"]
+                + 0.1 * u["cache_read_input_tokens"]
+                + 5 * u["output_tokens"]
+                for u in usage
+            )
+
+        self.model.messages = metered
+        for policy, away in ((self.pinging, 400), (self.steady, 60)):
+            for marks in (True, False):
+                with self.subTest(pings=policy.max_pings, marks=marks):
+                    usage.clear()
+                    self.chat(None, marks=marks, turns=6, away=away)
+                    alone = cost()
+                    usage.clear()
+                    live = Live(policy, clock=self.clock)
+                    self.chat(live, marks=marks, turns=6, away=away)
+                    self.assertLess(cost(), 0.9 * alone)
+
+    def test_while_its_tools_run_the_question_comes_again_and_is_marked(self):
+        """Within a turn its requests send the question as it asked it."""
+
+        def searching(request):
+            last = request["body"]["messages"][-1]["content"]
+            if request["last"].strip() == ".":
+                return {"text": "."}
+            if isinstance(last, list) and last[0]["type"] == "tool_result":
+                return {"text": "It says the supplier carries the cost. " * 20}
+            return {"text": "", "tool": ("search_docs", {"query": "q"})}
+
+        self.model.script = searching
+        live = Live(self.pinging, clock=self.clock)
+        said = []
+        for n in range(1, 4):
+            asked = f"Question {n}?"
+            turn = [{"role": "user", "content": f"{passage(n)}\n\n{asked}"}]
+            while True:
+                body = {
+                    "model": "claude-sonnet-5-5",
+                    "max_tokens": 1024,
+                    "system": SYSTEM,
+                    "tools": [CLAUDE_SEARCH],
+                    "messages": copy.deepcopy([*said, *turn]),
+                }
+                send = self.model.send("/v1/messages")
+                reply = live.exchange("/v1/messages", body, send, thread="tools").json
+                sent = self.model.bodies[-1]
+                turn.append({"role": "assistant", "content": reply["content"]})
+                if reply["stop_reason"] != "tool_use":
+                    break
+                (call,) = [b for b in reply["content"] if b["type"] == "tool_use"]
+                result = {"type": "tool_result", "tool_use_id": call["id"]}
+                turn.append({"role": "user", "content": [{**result, "content": "x"}]})
+                if n > 1:
+                    # The request that opens it is marked before the question.
+                    self.assertEqual(wire_marks(sent)[-1][1], len(sent["messages"]) - 2)
+            if n > 1:
+                # The one that goes on with it, at its end.
+                self.assertEqual(wire_marks(sent)[-1][1], len(sent["messages"]) - 1)
+            said += [{"role": "user", "content": asked}, turn[-1]]
+            self.clock.at += 60
+        self.assertTrue(all(c.asks_anew for c in live.conversations() if c.turns > 1))
+
+    def test_without_pings_what_stands_before_it_is_marked_all_the_same(self):
+        live = Live(self.steady, clock=self.clock)
+        played = self.chat(live, away=60)
+        for request, pings in played[1:]:
+            self.assertEqual(pings, [])
+            at = len(request["messages"]) - 2
+            self.assertEqual(wire_marks(request)[-1][:2], ("messages", at))
+
+    def test_a_chat_that_keeps_its_questions_as_asked_is_not_taken_for_one(self):
+        live = Live(self.pinging, clock=self.clock)
+        app = ClaudeApp(live, self.model, thread="kept")
+        for n in range(1, 4):
+            app.turn(f"Question {n}?", passage(n))
+            self.assertEqual(
+                wire_marks(self.model.bodies[-1])[-1][1],
+                len(self.model.bodies[-1]["messages"]) - 1,
+            )
+        self.assertFalse(any(c.asks_anew for c in live.conversations()))
 
 
 class LifetimeTests(unittest.TestCase):
