@@ -43,6 +43,43 @@ def unmarked(value):
     return [unmarked(v) for v in value] if isinstance(value, list) else value
 
 
+def marks(value) -> int:
+    """How many cache marks a request holds."""
+    if isinstance(value, dict):
+        inner = (v for k, v in value.items() if k != "cache_control")
+        return bool(value.get("cache_control")) + sum(map(marks, inner))
+    return sum(map(marks, value)) if isinstance(value, list) else 0
+
+
+class Opening(list):
+    """What opens a Messages request: its tools, its instructions and what is set for its output.
+
+    `pieces` has each tool and each block of the instructions in the order a cache reads them,
+    without its cache mark, and whether it carried one.
+    """
+
+    pieces: tuple = ()
+
+    @classmethod
+    def of(cls, body: dict) -> "Opening":
+        system = body.get("system")
+        if isinstance(system, str):
+            system = [{"type": "text", "text": system}] if system else []
+        found = [("tool", tool) for tool in body.get("tools") or ()]
+        found += [("system", block) for block in system or ()]
+        made = cls(
+            unmarked([body.get("tools"), body.get("system"), body.get("output_config")])
+        )
+        made.pieces = tuple(
+            ([kind, unmarked(piece)], unmarked(piece) != piece) for kind, piece in found
+        )
+        return made
+
+
+# What Anthropic's API says to a request with one cache mark too many.
+TOO_MANY = "A maximum of 4 blocks with cache_control may be provided. Found {}."
+
+
 class FakeModel:
     """Replies from a script, and meters a prompt cache.
 
@@ -53,6 +90,8 @@ class FakeModel:
     (every text of the conversation in order), the `last` text and `n`, the
     number of the call. Without a script every reply is "Answer <n>.".
 
+    A request for Claude takes four cache marks. One with more is refused, and counted in `refused`.
+
     `binds` says what Anthropic's API does with reasoning that was made behind
     something else than a request holds ahead of it: "error" refuses the
     request, "drop" leaves it out and counts it in `dropped`.
@@ -60,7 +99,7 @@ class FakeModel:
 
     def __init__(self, script=None, *, ttl=300, clock=None, min_tokens=64, binds=None):
         self.script, self.ttl, self.min_tokens = script, ttl, min_tokens
-        self.binds, self.dropped = binds, 0
+        self.binds, self.dropped, self.refused = binds, 0, 0
         self.clock = clock or (lambda: 0.0)
         self.bodies: list[dict] = []
         self.paths: list[str] = []
@@ -76,17 +115,23 @@ class FakeModel:
 
         With `marks`, the blocks that carry a cache mark, a provider's rules for
         several of them: an entry is written at each, and looked for at most
-        twenty blocks back from each.
+        twenty blocks back from each. An `Opening` has pieces that may carry a mark as well:
+        its tools and instructions, which a cache reads ahead of the conversation.
         """
         now = self.clock()
         sums, running = [], hashlib.sha256(json.dumps(head, sort_keys=True).encode())
         size = tokens(head)
+        ahead, ahead_marks = self._ahead(head, size)
         for block in blocks:
             running = running.copy()
             running.update(json.dumps(block, sort_keys=True).encode())
             size += tokens(block)
             sums.append((running.hexdigest(), size))
         total = size
+        if ahead and marks is not None:
+            sums = ahead + sums
+            marks = [*ahead_marks, *(len(ahead) + at for at in marks)]
+            marked = marks[-1] if marks else None
         end = len(sums) if marked is None else marked + 1
         read = 0
         looked = list(reversed(sums[:end]))
@@ -111,6 +156,25 @@ class FakeModel:
                 for key, _ in keys:
                     self._cache[key] = now
         return {"total": total, "read": read, "write": max(0, written)}
+
+    @staticmethod
+    def _ahead(head, size: int) -> tuple[list, list]:
+        """The pieces that open a request, as entries a cache may hold, and which of them are marked.
+
+        Each has the hash of everything up to it and its share of the size of what opens the
+        request, so that the last of them ends where the conversation begins.
+        """
+        pieces = getattr(head, "pieces", ())
+        texts = [json.dumps(piece, sort_keys=True) for piece, _ in pieces]
+        whole, done = sum(map(len, texts)) or 1, 0
+        running = hashlib.sha256(json.dumps(head[2:], sort_keys=True).encode())
+        found = []
+        for text in texts:
+            running = running.copy()
+            running.update(text.encode())
+            done += len(text)
+            found.append(("opens:" + running.hexdigest(), size * done // whole))
+        return found, [at for at, (_, marked) in enumerate(pieces) if marked]
 
     # -- what reasoning is bound to -------------------------------------------
 
@@ -171,6 +235,9 @@ class FakeModel:
                 texts += [
                     p.get("text", "") for p in content or () if isinstance(p, dict)
                 ]
+        if "claude" in str(body.get("model")) and marks(body) > 4:
+            self.refused += 1
+            return 400, {"error": {"message": TOO_MANY.format(marks(body))}}
         made = self._decide(body, texts)
         if made.get("status"):
             return made["status"], {"error": {"message": made.get("error", "refused")}}
@@ -272,7 +339,16 @@ class FakeModel:
         self.bodies.append(body)
         self.paths.append(path)
         self.headers.append(dict(headers or {}))
-        texts, blocks, marks = [], [], []
+        if marks(body) > 4:
+            self.refused += 1
+            return 400, {
+                "type": "error",
+                "error": {
+                    "type": "invalid_request_error",
+                    "message": TOO_MANY.format(marks(body)),
+                },
+            }
+        texts, blocks, marked = [], [], []
         for message in body["messages"]:
             content = message.get("content")
             if isinstance(content, str):
@@ -286,9 +362,8 @@ class FakeModel:
                 # A mark may stand on the block, or on one within a result.
                 blocks.append([message["role"], unmarked(block)])
                 if blocks[-1][1] != block:
-                    marks.append(len(blocks) - 1)
-        head = [body.get("tools"), body.get("system"), body.get("output_config")]
-        head = unmarked(head)
+                    marked.append(len(blocks) - 1)
+        head = Opening.of(body)
         if self.binds:
             kept, at = self._bound(head[:2], blocks), []
             if len(kept) < len(blocks) and self.binds == "error":
@@ -300,7 +375,7 @@ class FakeModel:
                     },
                 }
             self.dropped += len(blocks) - len(kept)
-            marks = [k for k, i in enumerate(kept) if i in set(marks)]
+            marked = [k for k, i in enumerate(kept) if i in set(marked)]
             blocks = [blocks[i] for i in kept]
         made = self._decide(body, texts)
         if made.get("status"):
@@ -309,9 +384,9 @@ class FakeModel:
                 "error": {"message": made.get("error", "refused")},
             }
         if "cache_control" in body and blocks:
-            marks.append(len(blocks) - 1)
-        meter = self._meter(head, blocks, marks[-1] if marks else None, marks)
-        if not marks:
+            marked.append(len(blocks) - 1)
+        meter = self._meter(head, blocks, marked[-1] if marked else None, marked)
+        if not marked and not any(mark for _, mark in head.pieces):
             meter["read"] = meter["write"] = 0
         usage = {
             "input_tokens": meter["total"] - meter["read"] - meter["write"],

@@ -30,9 +30,12 @@ unchanged. Run those through `compache proxy` with `api_base="http://127.0.0.1:8
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import itertools
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Any
 
 from .live import Live, Result
@@ -231,6 +234,9 @@ class _Observer:
 
     def __init__(self, live: Live):
         self.live = live
+        # LiteLLM tells of its calls from several tasks at once. A conversation's calls have to be
+        # heard in the order they were made, so they are heard one at a time, as they come.
+        self.one_by_one = ThreadPoolExecutor(1, thread_name_prefix="compache-litellm")
 
     def see(self, kwargs: dict, response: Any, start: Any, end: Any) -> None:
         """One finished call, whole or streamed. Never raises: a callback must not break a call."""
@@ -373,9 +379,12 @@ def Callback(  # named like a class: it makes an instance of one that LiteLLM ha
         async def async_log_success_event(
             self, kwargs, response_obj, start_time, end_time
         ):
-            await asyncio.to_thread(
-                seen.see, kwargs, response_obj, start_time, end_time
+            # In the context of the call, as a thread of its own would have it.
+            see = partial(contextvars.copy_context().run, seen.see)
+            heard = asyncio.get_running_loop().run_in_executor(
+                seen.one_by_one, see, kwargs, response_obj, start_time, end_time
             )
+            await heard
 
     return _Compache()
 

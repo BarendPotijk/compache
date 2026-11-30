@@ -215,14 +215,21 @@ def _content(content: Any) -> Any:
     return [_read(b) for b in content] if isinstance(content, list) else content
 
 
+def _is_mark(value: Any) -> bool:
+    """Whether a value is a cache mark. A request may hold the word with nothing behind it."""
+    return isinstance(value, dict) and value.get("type") == _CACHE["type"]
+
+
 def _marked(piece: Any) -> bool:
     """Whether a piece, or one that it holds, says to cache up to it."""
     if not isinstance(piece, dict):
         return False
+    if _is_mark(piece.get("cache_control")):
+        return True
     held = piece.get("content")
-    return "cache_control" in piece or (
-        isinstance(held, list)
-        and any(isinstance(inner, dict) and "cache_control" in inner for inner in held)
+    return isinstance(held, list) and any(
+        isinstance(inner, dict) and _is_mark(inner.get("cache_control"))
+        for inner in held
     )
 
 
@@ -315,6 +322,7 @@ def prefix(
     model: str | None = None,
     tail: int = 0,
     known: dict | None = None,
+    ours: bool = False,
 ) -> Prefix:
     """A request as the provider's cache reads it.
 
@@ -322,6 +330,8 @@ def prefix(
     there for this request only, as a note that is asked does. `known` takes the hash of each
     piece by the object it was read from, and gives it back the next time: a request is read
     twice, as the application wrote it and as it goes out, and the two share most of their pieces.
+    `ours` says that it goes out with a cache mark of ours at the end of its conversation, which
+    a request as its application wrote it does not show.
     """
     settings, tools, said, instructions, told = dialect.cached(body, model)
     pieces = [(None, settings, False)]
@@ -348,9 +358,12 @@ def prefix(
         # what its number says.
         del known[id(None)]
         known["pieces"] = pieces
-    # A provider that is told what to cache holds a request up to its last mark. One mark for the
-    # whole request stands on its last piece, and so does ours where an application set none.
-    kept = marked if marked and "cache_control" not in body else spoken
+    # A provider that is told what to cache holds a request up to its last mark, and nothing of
+    # one without. One mark for the whole request stands on its last piece, and so does ours.
+    if told and not ours and not _is_mark(body.get("cache_control")):
+        kept = marked
+    else:
+        kept = spoken
     return Prefix(hashes, opens, max(0, min(kept, len(pieces) - tail)))
 
 
@@ -506,10 +519,43 @@ def _header_marked(body: dict, mark: dict, spot, ahead) -> dict:
     return body if place is None else put(body, *place)
 
 
-def has_cache_mark(body: Any) -> bool:
+def _marks_in(body: Any) -> int:
+    """How many cache marks a request holds, or a part of one."""
     found: list = []
-    _with_marks(body, lambda mark: found.append(mark) or mark)
-    return bool(found)
+
+    def count(mark):
+        found.append(mark)
+        return mark
+
+    _with_marks(body, count)
+    return len(found)
+
+
+def has_cache_mark(body: Any) -> bool:
+    return bool(_marks_in(body))
+
+
+def _marked_if_room(body: dict, mark: dict, mark_last) -> dict:
+    """A request with a cache mark on its last piece, where it has room for one more.
+
+    A request takes four marks, and an application may use them all. What it marked is then
+    what a request after this one reads, so it goes out with those alone.
+    """
+    return body if _marks_in(body) >= _MOST_MARKS else mark_last(body, mark)
+
+
+def _marked_at_end(body: dict, ahead: dict, said: dict, mark_last) -> dict:
+    """A request with a cache mark of ours at the end of its conversation. The same request where it takes none.
+
+    An application may mark what opens its requests, its instructions and tools, and nothing
+    behind them. Its conversation is then paid in full with every request, as with no mark at
+    all, so it gets ours. A mark for the whole request stands at the end already, a mark within
+    the conversation is the application's own way of caching it, and a request takes four marks.
+    `ahead` and `said` are what opens the request and its conversation, to count their marks in.
+    """
+    if _is_mark(body.get("cache_control")) or _marks_in(said):
+        return body
+    return body if _marks_in(ahead) >= _MOST_MARKS else mark_last(body, _CACHE)
 
 
 def _marks(body: Any) -> list[tuple]:
@@ -879,7 +925,14 @@ class OpenAIChat:
         model = str(body.get("model") or "")
         if "claude" not in model and "anthropic" not in model:
             return body
-        return body if has_cache_mark(body) else cls._mark_last(body, _CACHE)
+        messages = body.get("messages") or ()
+        lead = next(
+            (at for at, m in enumerate(messages) if not instructs(m)), len(messages)
+        )
+        ahead = {"tools": body.get("tools"), "messages": messages[:lead]}
+        return _marked_at_end(
+            body, ahead, {"messages": messages[lead:]}, cls._mark_last
+        )
 
     @staticmethod
     def with_header_lifetime(body: dict, lifetime: float) -> dict:
@@ -1054,7 +1107,8 @@ class OpenAIChat:
         """The conversation continued past its answer by one short user message.
 
         A keep-warm ping is this with a full stop and one token of output: it
-        reads what the answer's request left in the cache and adds the answer.
+        reads what the answer's request left in the cache and adds the answer,
+        where the request has room for the mark that takes.
         """
         out = {
             k: v
@@ -1064,7 +1118,8 @@ class OpenAIChat:
         out["messages"] = [*body["messages"], {"role": "assistant", "content": answer}]
         model = str(body.get("model") or "")
         if "claude" in model or "anthropic" in model:
-            out = cls._mark_last(out, body.get("cache_control") or _CACHE)
+            mark = body.get("cache_control") or _CACHE
+            out = _marked_if_room(out, mark, cls._mark_last)
         out["messages"] = [*out["messages"], {"role": "user", "content": text}]
         key = (
             "max_completion_tokens" if "max_completion_tokens" in out else "max_tokens"
@@ -1426,7 +1481,9 @@ class Anthropic:
 
     @classmethod
     def with_cache_mark(cls, body: dict) -> dict:
-        return body if has_cache_mark(body) else cls._mark_last(body, _CACHE)
+        ahead = {"tools": body.get("tools"), "system": body.get("system")}
+        said = {"messages": body.get("messages")}
+        return _marked_at_end(body, ahead, said, cls._mark_last)
 
     said_so_far = OpenAIChat.said_so_far
     with_inserted = OpenAIChat.with_inserted
@@ -1564,7 +1621,7 @@ class Anthropic:
         out = {k: v for k, v in body.items() if k not in ("stream", "cache_control")}
         out["messages"] = [*body["messages"], {"role": "assistant", "content": answer}]
         # The answer is the last thing worth caching: the short message after it is not.
-        out = cls._mark_last(out, body.get("cache_control") or _CACHE)
+        out = _marked_if_room(out, body.get("cache_control") or _CACHE, cls._mark_last)
         out["messages"] = [*out["messages"], {"role": "user", "content": text}]
         out["max_tokens"] = limit
         return out

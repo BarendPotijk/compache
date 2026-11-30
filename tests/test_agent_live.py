@@ -2061,11 +2061,23 @@ class HeaderTests(unittest.TestCase):
             return made
 
         shape.body = marked
-        model = FakeModel(worker(3))
-        Agent(compache.Live(self.policy()), shape, model).run("Read three files")
-        marks = self.marks(model.bodies[-1])
-        self.assertEqual(marks[:2], [("system", "1h"), ("system", "1h")])
-        self.assertLessEqual(len(marks), 4)
+        model = FakeModel(worker(6))
+        Agent(compache.Live(self.policy()), shape, model).run("Read six files")
+        first = self.marks(model.bodies[0])
+        # Its own two ask for the hour, and ours behind them marks the conversation.
+        self.assertEqual(
+            first, [("system", "1h"), ("system", "1h"), ("messages", None)]
+        )
+        for body in model.bodies:
+            marks = self.marks(body)
+            self.assertLessEqual(len(marks), 4)
+            # Where a cut needs a mark too, the later of its two covers the earlier.
+            ahead = [mark for mark in marks if mark[0] == "system"]
+            self.assertIn(ahead, ([("system", "1h")] * 2, [("system", "1h")]))
+            self.assertEqual(body["system"][1]["cache_control"]["ttl"], "1h")
+            self.assertEqual(
+                wire._marks(body)[-1][:2], ("messages", len(body["messages"]) - 1)
+            )
 
     def test_a_chat_completions_request_for_claude(self):
         shape = Chat()
