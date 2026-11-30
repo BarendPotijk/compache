@@ -258,11 +258,74 @@ if __name__ == "__main__":
 CLAUDE = HERE and importlib.util.find_spec("langchain_anthropic") is not None
 
 
+class OwnMarkTests(unittest.TestCase):
+    """Which marks of an agent's own leave the conversation to the middleware's."""
+
+    def settings(self, live=None, **given):
+        from types import SimpleNamespace
+
+        class ChatAnthropic:
+            model = "claude-sonnet-5-5"
+
+        live = live or compache.Live(policy(rounds=2))
+        session = SimpleNamespace()
+        shown = SimpleNamespace(
+            _conversation=SimpleNamespace(session=session, lifetime=None)
+        )
+        request = SimpleNamespace(
+            model=ChatAnthropic(),
+            system_message=given.get("system"),
+            messages=given.get("messages", [SimpleNamespace(content="Read them")]),
+            tools=given.get("tools", []),
+            model_settings=given.get("settings", {}),
+        )
+        said = [{"role": "user", "content": "Read them"}]
+        body = {"model": "claude-sonnet-5-5", "messages": given.get("said", said)}
+        return compache.langchain._settings(live, shown, request, body)
+
+    def test_marks_ahead_of_the_conversation_leave_it_to_the_middleware(self):
+        from types import SimpleNamespace
+
+        mark = {"type": "ephemeral"}
+        block = {"type": "text", "text": "You read files.", "cache_control": mark}
+        ours = {"cache_control": {"type": "ephemeral", "ttl": "5m"}}
+        system = SimpleNamespace(content=[block])
+        self.assertEqual(self.settings(), ours)
+        self.assertEqual(self.settings(system=system), ours)
+        marked = [SimpleNamespace(extras={"cache_control": mark}), {"name": "t"}]
+        self.assertEqual(self.settings(system=system, tools=marked), ours)
+        self.assertEqual(
+            self.settings(tools=[{"name": "t", "cache_control": mark}]), ours
+        )
+        # As JSON only, in the message that opens the request.
+        said = [
+            {"role": "system", "content": [block]},
+            {"role": "user", "content": "Read them"},
+        ]
+        self.assertEqual(self.settings(said=said), ours)
+        # Other settings of the agent's stay as they are.
+        kept = self.settings(system=system, settings={"temperature": 0})
+        self.assertEqual(kept, {"temperature": 0, **ours})
+
+    def test_an_agent_that_marks_its_conversation_keeps_its_own_way(self):
+        from types import SimpleNamespace
+
+        mark = {"type": "ephemeral"}
+        block = {"type": "text", "text": "Read them", "cache_control": mark}
+        self.assertIsNone(self.settings(messages=[SimpleNamespace(content=[block])]))
+        self.assertIsNone(self.settings(said=[{"role": "user", "content": [block]}]))
+        self.assertIsNone(self.settings(settings={"cache_control": mark}))
+        # Four marks ahead of it leave no room for one more.
+        system = SimpleNamespace(content=[block] * 4)
+        self.assertIsNone(self.settings(system=system))
+        self.assertIsNotNone(self.settings(system=SimpleNamespace(content=[block] * 3)))
+
+
 @unittest.skipUnless(CLAUDE, "needs LangChain's Anthropic models")
 class ClaudeMarkTests(unittest.TestCase):
     """Nothing else in a LangChain agent marks Claude's requests for the cache: the middleware does."""
 
-    def run_agent(self, live, more=(), reads=6, before=()):
+    def run_agent(self, live, more=(), reads=6, before=(), system=None):
         import json as json_
         import time
 
@@ -298,6 +361,7 @@ class ClaudeMarkTests(unittest.TestCase):
                 model="claude-sonnet-5-5", api_key="k", base_url=url, max_tokens=64
             ),
             [read],
+            system_prompt=system,
             middleware=middleware,
             checkpointer=InMemorySaver(),
         )
@@ -357,6 +421,49 @@ class ClaudeMarkTests(unittest.TestCase):
                 for body in bodies:
                     top = [m for at, m in self.marks(body) if at == ""]
                     self.assertEqual(top, [{"type": "ephemeral", "ttl": "5m"}])
+                    self.assertLessEqual(len(self.marks(body)), 4)
+
+    def test_an_agent_that_marks_only_its_instructions_has_its_conversation_marked(
+        self,
+    ):
+        from langchain_core.messages import SystemMessage
+
+        def instructions(mark):
+            block = {"type": "text", "text": "You read files.", "cache_control": mark}
+            return SystemMessage(content=[block])
+
+        hour = replace(SPEC, cache_ttl_seconds=3600, write_multiplier=2.0)
+        lasting = policy(rounds=2, spec=hour)
+        lasting = compache.Policy({**lasting.artifact, "standard_spec": SPEC.to_dict()})
+        for name, made, own, ours in (
+            ("five minutes", policy(rounds=2), {"type": "ephemeral"}, "5m"),
+            (
+                "its own for an hour",
+                policy(rounds=2),
+                {"type": "ephemeral", "ttl": "1h"},
+                "5m",
+            ),
+            ("an hour", lasting, {"type": "ephemeral", "ttl": "1h"}, "1h"),
+            # A longer entry may not follow a shorter one: behind its five minutes, five.
+            ("an hour behind five minutes", lasting, {"type": "ephemeral"}, "5m"),
+        ):
+            with self.subTest(policy=name):
+                live = compache.Live(made)
+                if name == "an hour behind five minutes":
+                    with self.assertLogs("compache", "WARNING") as logged:
+                        bodies = self.run_agent(live, system=instructions(own))
+                    self.assertEqual(len(logged.output), 1)
+                    self.assertIn(
+                        "ask for 5m and the policy counts on 1h", logged.output[0]
+                    )
+                else:
+                    bodies = self.run_agent(live, system=instructions(own))
+                self.assertGreater(len(bodies), 5)
+                for body in bodies:
+                    self.assertEqual(body["system"][0]["cache_control"], own)
+                    self.assertEqual(
+                        body.get("cache_control"), {"type": "ephemeral", "ttl": ours}
+                    )
                     self.assertLessEqual(len(self.marks(body)), 4)
 
     def test_without_a_policy_nothing_is_marked(self):

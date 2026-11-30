@@ -9,8 +9,8 @@ Any chat model, through a middleware of the agent:
 What the graph keeps is left as it is. Archived results go to the model as a notice, and the
 agent gets a `reopen` tool for them, which runs like any other. The thread ID names the
 conversation. Claude's requests are marked for the prompt cache, with the lifetime the policy
-counts on, unless the agent marks them already. compache makes no requests of its own here, so
-it sends no keep-warm pings.
+counts on, unless the agent marks its conversation already. compache makes no requests of its
+own here, so it sends no keep-warm pings.
 
 A chat model that takes an HTTP client, as `ChatOpenAI` does, can have compache inside
 instead. Fetching back is then unseen by the graph, and pings go out:
@@ -207,36 +207,52 @@ def _claude(model) -> bool:
     )
 
 
-def _marked(request, body: dict) -> Any:
-    """The cache mark the agent gives a request itself, or True where it marks blocks of its own."""
+def _marked(request, body: dict) -> tuple[Any, list, bool]:
+    """The cache marks an agent gives a request itself.
+
+    The one for the whole request, those on what opens it, which are its instructions and tools,
+    and whether any stands within its conversation.
+    """
     settings = getattr(request, "model_settings", None) or {}
-    if settings.get("cache_control"):
-        return settings["cache_control"]
-    if wire.has_cache_mark(body):
-        return True
-    found = [getattr(request, "system_message", None), *request.messages]
-    for message in found:
+    ahead: list = []
+
+    def marks(message) -> list:
         content = getattr(message, "content", None)
-        if isinstance(content, list) and any(
-            isinstance(block, dict) and block.get("cache_control") for block in content
-        ):
-            return True
-    return any(
-        isinstance(getattr(tool, "extras", None), dict)
-        and tool.extras.get("cache_control")
-        for tool in request.tools or ()
-    )
+        return [
+            block["cache_control"]
+            for block in (content if isinstance(content, list) else ())
+            if isinstance(block, dict) and isinstance(block.get("cache_control"), dict)
+        ]
+
+    ahead += marks(getattr(request, "system_message", None))
+    for tool in request.tools or ():
+        extras = tool if isinstance(tool, dict) else getattr(tool, "extras", None)
+        if isinstance(extras, dict) and isinstance(extras.get("cache_control"), dict):
+            ahead.append(extras["cache_control"])
+    within = any(marks(message) for message in request.messages)
+    # And whatever of them the request holds as JSON.
+    said = body.get("messages") or ()
+    lead = next((at for at, m in enumerate(said) if not wire.instructs(m)), len(said))
+    if not ahead:
+        opens = {"tools": body.get("tools"), "messages": said[:lead]}
+        wire._with_marks(opens, lambda mark: ahead.append(mark) or mark)
+    within = within or wire.has_cache_mark({"messages": said[lead:]})
+    return settings.get("cache_control"), ahead, within
 
 
 # What a mark asks for where the policy counts on the provider's default lifetime, or on an hour.
 _TTL = {None: "5m", 300: "5m", 3600: "1h"}
+# The most cache marks one request may hold.
+_MOST_MARKS = 4
 
 
 def _settings(live: Live, shown, request, body: dict) -> dict | None:
     """The request's model settings with Claude's cache mark, where the agent sets none. None to leave them.
 
     The middleware is where Claude learns what to cache: nothing else in the agent marks a
-    request, and without a mark the whole conversation is paid in full on every call.
+    request, and without a mark the whole conversation is paid in full on every call. So it is
+    where an agent marks only its instructions or tools: they keep their marks, and the
+    conversation behind them gets this one.
     """
     conversation = getattr(shown, "_conversation", None)
     if conversation is None or conversation.session is None:
@@ -244,15 +260,20 @@ def _settings(live: Live, shown, request, body: dict) -> dict | None:
     if not _claude(request.model):
         return None
     ttl = _TTL.get(conversation.lifetime)
-    given = _marked(request, body)
-    if given:
-        if isinstance(given, dict) and ttl and given.get("ttl", "5m") != ttl:
-            live.tell(
-                "lifetime",
-                f"the agent's cache marks ask for {given.get('ttl', '5m')} and the policy counts on {ttl}",
-            )
-        return None
-    if ttl is None:
+    whole, ahead, within = _marked(request, body)
+    asked = whole.get("ttl", "5m") if isinstance(whole, dict) else None
+    if ttl == "1h" and any(mark.get("ttl", "5m") != "1h" for mark in ahead):
+        # An entry that lives longer may not follow one that lives shorter: the conversation
+        # behind what the agent marks for five minutes can only be cached for five.
+        asked = ttl = "5m"
+    if asked and asked != _TTL.get(conversation.lifetime):
+        live.tell(
+            "lifetime",
+            f"the agent's cache marks ask for {asked} and the policy counts on "
+            f"{_TTL.get(conversation.lifetime)}",
+        )
+    if whole or within or ttl is None or len(ahead) >= _MOST_MARKS:
+        # The agent caches its conversation its own way, or leaves no room for a mark.
         return None
     return {
         **(getattr(request, "model_settings", None) or {}),
