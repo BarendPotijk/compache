@@ -2,7 +2,7 @@
 """Draw the figures under docs/assets from the data files in docs/assets/data.
 
     python scripts/figures.py              # every figure
-    python scripts/figures.py breaks thread   # some of: headline, requests, breaks, agents, sessions, thread, openclaw, preview, live, compare, workflow
+    python scripts/figures.py breaks thread   # some of: headline, growth, keep, requests, breaks, agents, sessions, thread, openclaw, preview, live, compare, workflow
 
 Every figure paints its own surface and carries a light and a dark palette, so it
 reads on either GitHub theme. The palette, typeface and marks are the calculator's.
@@ -11,9 +11,10 @@ Where the data comes from:
     policy-grid.json   python benchmarks/docchat/run.py grid --data <fast> <mixed> <slow> --output ...
     thread.json        python benchmarks/docchat/run.py thread --data <build> --thread <id> --recipe ... --output ...
     openclaw.json      node scripts/openclaw_comparison.mjs --json docs/assets/data/openclaw.json
+    chat-growth.json   node scripts/chat_growth.mjs --json docs/assets/data/chat-growth.json
+    keep.json, requests.json   python scripts/request_sizes.py
     live.json          python benchmarks/live/run.py report --work <folder> --figure docs/assets/data/live.json
     answers.json       the graded answers on benchmarks/live/README.md
-    requests.json      python scripts/request_sizes.py
     agents.json        python benchmarks/agents/public.py price <runs> --output ...
     agents-live.json   python benchmarks/agents/run.py report --work <folders> --figure ..., with its headings
     compare.json       python benchmarks/compare/run.py price --data <fast> <mixed> <slow> --sizes ... --output ...
@@ -157,60 +158,335 @@ def headline(data):
     )
 
 
-# -- what one conversation sends ----------------------------------------------
+# -- what a growing chat costs ------------------------------------------------
 
 
-def requests(data):
-    """One column per message: the whole history in grey, what compache sends of it in blue."""
-    turns = data["turns"]
-    width, height = 880, 330
-    left, right, top, bottom = 24, 88, 84, 50
-    span = (width - left - right) / len(turns)
+def growth(data):
+    """One line per side: what each turn of a growing chat costs, with the bill of the whole chat at its end."""
+    sides, turns = data["sides"], data["turns"]
+    width, height = 880, 400
+    left, right, top, bottom = 62, 214, 84, 74
     plot, base = height - top - bottom, height - bottom
-    ceiling = max(t["full"] for t in turns)
-    thick = min(22, span * 0.7)
+    highest = max(max(side["per_turn"]) for side in sides)
+    step = next(s for s in (0.1, 0.2, 0.25, 0.5, 1.0) if highest / s <= 5.5)
+    ceiling = step * -(-highest // step)
+
+    def x(turn):
+        return left + (turn - 1) / (turns - 1) * (width - left - right)
 
     def y(value):
         return base - value / ceiling * plot
 
-    def column(cls, x0, value):
-        h = value / ceiling * plot
-        r = min(4, h)
-        return (
-            f'<path class="{cls}" d="M{x0:.1f},{base} v-{h - r:.1f} a{r:.1f},{r:.1f} 0 0 1 {r:.1f},-{r:.1f} '
-            f'h{thick - 2 * r:.1f} a{r:.1f},{r:.1f} 0 0 1 {r:.1f},{r:.1f} v{h - r:.1f} z"/>'
-        )
-
-    last = turns[-1]
-    full, sent = (f"{last[key] / 1000:.0f}k" for key in ("full", "sent"))
-    title = (
-        f"By message {len(turns)}, your app sends {full} tokens. compache sends {sent}."
-    )
+    first, last = sides[0]["per_turn"][0], sides[0]["per_turn"][-1]
     body = [
-        text(24, 32, title, "big"),
-        text(24, 51, "Tokens sent with each message of one chat.", "t2"),
-        f'<line class="axis" x1="{left}" x2="{width - right}" y1="{base}" y2="{base}"/>',
+        "<style>.n2s{stroke:#b5b3a9}.n2{fill:#b5b3a9}"
+        "@media (prefers-color-scheme:dark){.n2s{stroke:#66655f}.n2{fill:#66655f}}</style>",
+        text(24, 32, "What each turn costs as a chat grows", "big"),
+        text(
+            24,
+            51,
+            f"A {turns}-turn chat on {data['model']} with {data['retrieved_tokens'] / 1000:.0f}k tokens of retrieved text "
+            f"per turn, users back after {data['away_minutes']:g} minutes at the median.",
+            "t2",
+        ),
     ]
-    for i, t in enumerate(turns):
-        middle = left + (i + 0.5) * span
-        x0, shown = middle - thick / 2, min(t["sent"], t["full"])
-        if shown < t["full"]:
-            body.append(column("cell", x0, t["full"]))
-        body.append(column("c", x0, shown))
-        if t["turn"] == 1 or t["turn"] % 5 == 0:
-            body.append(text(middle, base + 20, t["turn"], "tm", "middle"))
-    end = width - right + 6
+    for j in range(round(ceiling / step) + 1):
+        at = y(j * step)
+        body.append(
+            f'<line class="{"grid" if j else "axis"}" x1="{left}" x2="{width - right}" y1="{at:.1f}" y2="{at:.1f}"/>'
+        )
+        body.append(
+            text(left - 9, at + 4, f"${j * step:.2f}" if j else "0", "tm", "end")
+        )
+    for turn in (1, *range(5, turns + 1, 5)):
+        body.append(text(x(turn), base + 20, turn, "tm", "middle"))
+    body.append(
+        text(left + (width - left - right) / 2, base + 40, "Turn", "t2", "middle")
+    )
+    tones = {"everything": "n", "openclaw": "n2", "compache": "c"}
+    said, free = [], float("-inf")
+    for side in sides:
+        cls = tones[side["id"]]
+        path = " ".join(
+            f"{x(k):.1f},{y(v):.1f}" for k, v in enumerate(side["per_turn"], 1)
+        )
+        body.append(f'<polyline class="line {cls}s" points="{path}"/>')
+    # A label at the end of each line, highest first, moved apart where two would touch.
+    for side in sorted(sides, key=lambda s: -s["per_turn"][-1]):
+        cls, end = tones[side["id"]], y(side["per_turn"][-1])
+        ours = side["id"] == "compache"
+        body.append(
+            f'<circle class="{cls} ring" cx="{x(turns):.1f}" cy="{end:.1f}" r="5"/>'
+        )
+        place = max(end - 2, free + 40)
+        free = place
+        body += [
+            text(x(turns) + 14, place, side["name"], "h" if ours else "t2"),
+            text(
+                x(turns) + 14,
+                place + 17,
+                f"${side['total']:.2f} for the chat",
+                "h" if ours else "t2",
+            ),
+        ]
+        said.append(f"{side['name']} ${side['total']:.2f} for the chat")
+    body.append(
+        text(
+            24,
+            height - 16,
+            f"Mean of {data['chats']} modeled chats at list prices. No product or provider is run.",
+            "tm",
+        )
+    )
+    return svg(
+        width,
+        height,
+        "What each turn costs as a chat grows",
+        f"Modeled cost of each turn of a {turns}-turn chat on {data['model']}. With the whole history and prompt caching "
+        f"a turn goes from ${first:.2f} to ${last:.2f}. " + ". ".join(said) + ".",
+        body,
+    )
+
+
+# -- the first fit: what to keep -----------------------------------------------
+
+
+def keep(data):
+    """A lane per kind of part: what a turn adds of it, how far back later turns reached for it, and its window."""
+    names = {"input": "Questions", "retrieval": "Retrieved text", "output": "Answers"}
+    kinds = data["kinds"]
+    width, height = 880, 398
+    top, lane = 114, 62
+    bars, strip, labels = 138, 398, 734
+    base = top + lane * len(kinds) - 8
+    most = max(kind["tokens"] for kind in kinds)
+    furthest = max(int(n) for kind in kinds for n in kind["turns_back"])
+    unit = (labels - 24 - strip) / furthest
+
+    def x(turns_back):
+        return strip + (turns_back - 0.5) * unit
+
+    body = [
+        "<style>.win{fill:#2a78d6;opacity:.13}"
+        "@media (prefers-color-scheme:dark){.win{fill:#3987e5;opacity:.24}}</style>",
+        text(24, 32, "Fit 1 · What to keep when compacting", "big"),
+        text(
+            24,
+            51,
+            f"The {data['threads']} sample chats that ship with compache: {data['turns']} labelled turns, "
+            f"{data['turns_needing_history']} of them needed something from an earlier turn.",
+            "t2",
+        ),
+        text(bars, top - 30, "What a turn adds", "h"),
+        text(strip, top - 30, "How far back later turns reached for it", "h"),
+        f'<line class="axis" x1="{bars}" x2="{bars}" y1="{top - 14}" y2="{base}"/>',
+        f'<line class="axis" x1="{strip}" x2="{labels - 24}" y1="{base}" y2="{base}"/>',
+    ]
+    for n in range(1, furthest + 1, 2):
+        body.append(text(x(n), base + 18, n, "tm", "middle"))
+    body.append(
+        text((strip + labels - 24) / 2, base + 38, "Turns back", "t2", "middle")
+    )
+    said = []
+    for i, kind in enumerate(kinds):
+        middle, kept = top + i * lane + 16, kind["keep_turns"]
+        length = max(2.0, kind["tokens"] / most * 96)
+        body += [
+            text(bars - 12, middle + 4, names[kind["kind"]], "b", "end"),
+            f'<rect class="n" x="{bars}" y="{middle - 11}" width="{length:.1f}" height="22" '
+            f'rx="{min(3.0, length / 2):.1f}"/>',
+            text(bars + length + 9, middle - 3, f"{kind['tokens']:,} tokens", "t2"),
+            text(
+                bars + length + 9,
+                middle + 12,
+                f"{kind['share']:.0%} of the history",
+                "tm",
+            ),
+            f'<rect class="win" x="{strip}" y="{middle - 19}" width="{kept * unit:.1f}" height="38" rx="4"/>',
+            text(
+                labels,
+                middle + 4,
+                f"keep {kept} turn{'' if kept == 1 else 's'}",
+                "h",
+            ),
+        ]
+        for turns_back, count in kind["turns_back"].items():
+            inside = int(turns_back) <= kept
+            radius = 3.2 + 2.6 * count**0.5
+            body.append(
+                f'<circle class="{"c" if inside else "o"} ring" cx="{x(int(turns_back)):.1f}" cy="{middle}" '
+                f'r="{radius:.1f}"/>'
+            )
+            body.append(
+                text(x(int(turns_back)), middle - radius - 5, count, "tm", "middle")
+            )
+        reach = ", ".join(f"{c} at {n}" for n, c in kind["turns_back"].items())
+        said.append(
+            f"{names[kind['kind']]}: {kind['tokens']:,} tokens a turn, {kind['share']:.0%} of the history, "
+            f"kept for {kept} turn{'' if kept == 1 else 's'}, needed from turns back: {reach}"
+        )
+    foot = base + 64
     body += [
-        text(end, y(last["full"]) + 10, "everything", "t2"),
-        text(end, y(last["sent"]) + 10, "compache", "h"),
-        text(left + (width - left - right) / 2, base + 38, "Message", "t2", "middle"),
+        f'<rect class="win" x="24" y="{foot - 10}" width="22" height="12" rx="3"/>',
+        text(52, foot, "kept window", "t2"),
+        f'<circle class="c" cx="150" cy="{foot - 4}" r="5"/>',
+        text(161, foot, "inside: still in the request", "t2"),
+        f'<circle class="o" cx="346" cy="{foot - 4}" r="5"/>',
+        text(357, foot, "outside: trimmed, fetched back when needed", "t2"),
+        text(
+            24,
+            height - 16,
+            f"With these windows {data['in_view']:.0%} of those {data['turns_needing_history']} turns still have it "
+            "in the request. The rest fetch it back, and that call is in the cost.",
+            "tm",
+        ),
     ]
     return svg(
         width,
         height,
-        title,
-        f"A {len(turns)}-message chat. The whole history grows to {last['full']:,} tokens with the last message, "
-        f"compache sends {last['sent']:,} there and never more than {max(t['sent'] for t in turns):,}.",
+        "Fit 1: what to keep when compacting",
+        f"On the {data['threads']} sample chats. " + ". ".join(said) + ".",
+        body,
+    )
+
+
+# -- the second fit: when to cut, when to keep the cache warm --------------------
+
+
+def requests(data):
+    """Two panels over one chat: how long each return took and what it found, and what the request then held."""
+    turns = data["turns"]
+    count, minutes = len(turns), data["cache_seconds"] / 60
+    width, height = 880, 530
+    left, right = 62, 104
+    span = (width - left - right) / count
+    upper, pause = 230, 96
+    lower, tokens = 452, 150
+    waits = [t["minutes_since"] or 0 for t in turns]
+    wait_step = next(s for s in (5, 10, 20, 30, 60) if max(waits) / s <= 3.5)
+    wait_top = wait_step * -(-max(waits) // wait_step)
+    full_top = 20_000 * -(-max(t["full"] for t in turns) // 20_000)
+
+    def x(i):
+        return left + (i + 0.5) * span
+
+    def state(i):
+        # A return that found the cache expired, one a ping had kept it warm for, or one inside its lifetime.
+        t = turns[i]
+        return "o" if t["cache"] == "cold" else "c" if t["pings_before"] else "n"
+
+    counted = {s: sum(state(i) == s for i in range(1, count)) for s in "nco"}
+    body = [
+        "<style>.cut{fill:#eb6834;opacity:.09}@media (prefers-color-scheme:dark){.cut{fill:#d95926;opacity:.16}}</style>",
+        text(24, 32, "Fit 2 · When to keep the cache warm, when to compact", "big"),
+        text(
+            24,
+            51,
+            f"One {count}-turn sample chat that ships with compache, replayed with the policy fitted on the sample "
+            f"chats ({data['model']}).",
+            "t2",
+        ),
+    ]
+    at = 24
+    for cls, label in (
+        ("n", f"back in time: cache still warm ({counted['n']} turns)"),
+        ("c", f"longer pause: a ping kept it warm ({counted['c']})"),
+        ("o", f"cache expired: the history is cut ({counted['o']})"),
+    ):
+        body.append(
+            f'<rect class="{cls}" x="{at}" y="66" width="10" height="10" rx="2"/>'
+        )
+        body.append(text(at + 16, 75.5, label, "t2"))
+        at += 6.1 * len(label) + 40
+    for i in range(count):
+        if state(i) == "o":
+            body.append(
+                f'<rect class="cut" x="{left + i * span:.1f}" y="{upper - pause - 8}" width="{span:.1f}" '
+                f'height="{lower - upper + pause + 8}"/>'
+            )
+    # How long the user was away, against the cache lifetime.
+    body.append(
+        text(left - 38, upper - pause - 16, "Minutes since the previous request", "h")
+    )
+    for j in range(round(wait_top / wait_step) + 1):
+        level = upper - j * wait_step / wait_top * pause
+        body.append(
+            f'<line class="{"grid" if j else "axis"}" x1="{left}" x2="{width - right}" y1="{level:.1f}" y2="{level:.1f}"/>'
+        )
+        body.append(text(left - 9, level + 4, j * wait_step, "tm", "end"))
+    thick = min(20, span * 0.62)
+    for i, wait in enumerate(waits):
+        if i == 0:
+            continue
+        tall = max(1.5, min(wait, wait_top) / wait_top * pause)
+        r = min(3.0, tall / 2)
+        body.append(
+            f'<path class="{state(i)}" d="M{x(i) - thick / 2:.1f},{upper} v-{tall - r:.1f} a{r:.1f},{r:.1f} 0 0 1 '
+            f'{r:.1f},-{r:.1f} h{thick - 2 * r:.1f} a{r:.1f},{r:.1f} 0 0 1 {r:.1f},{r:.1f} v{tall - r:.1f} z"/>'
+        )
+    limit = upper - minutes / wait_top * pause
+    body += [
+        f'<line class="axis" style="stroke-dasharray:4 3" x1="{left}" x2="{width - right + 6}" y1="{limit:.1f}" '
+        f'y2="{limit:.1f}"/>',
+        text(width - right + 10, limit - 2, "cache lifetime", "t2"),
+        text(width - right + 10, limit + 13, f"{minutes:g} minutes", "t2"),
+    ]
+    # What the request held.
+    body.append(text(left - 38, lower - tokens - 16, "Tokens in the request", "h"))
+    for j in range(full_top // 20_000 + 1):
+        level = lower - j * 20_000 / full_top * tokens
+        body.append(
+            f'<line class="{"grid" if j else "axis"}" x1="{left}" x2="{width - right}" y1="{level:.1f}" y2="{level:.1f}"/>'
+        )
+        body.append(text(left - 9, level + 4, f"{j * 20}k" if j else "0", "tm", "end"))
+
+    def level(value):
+        return lower - value / full_top * tokens
+
+    for key, cls in (("full", "ns"), ("sent", "cs")):
+        path = " ".join(
+            f"{x(i):.1f},{level(min(t[key], t['full'])):.1f}"
+            for i, t in enumerate(turns)
+        )
+        body.append(f'<polyline class="line {cls}" points="{path}"/>')
+    for i, t in enumerate(turns):
+        if state(i) == "o":
+            body.append(
+                f'<circle class="o ring" cx="{x(i):.1f}" cy="{level(t["sent"]):.1f}" r="5"/>'
+            )
+        body.append(text(x(i), lower + 20, t["turn"], "tm", "middle"))
+    last = turns[-1]
+    body += [
+        text(
+            x(count - 1) + 12,
+            level(last["full"]) + 4,
+            f"{last['full'] / 1000:.0f}k",
+            "t2",
+        ),
+        text(x(count - 1) + 12, level(last["full"]) + 19, "whole history", "tm"),
+        text(
+            x(count - 1) + 12,
+            level(last["sent"]) + 4,
+            f"{last['sent'] / 1000:.0f}k",
+            "h",
+        ),
+        text(x(count - 1) + 12, level(last["sent"]) + 19, "compache sends", "tm"),
+        text(left + (width - left - right) / 2, lower + 40, "Turn", "t2", "middle"),
+        text(
+            24,
+            height - 16,
+            "It never cuts while the cache is warm: a cut rewrites the prefix, and on an expired cache that prefix "
+            "has to be written again anyway.",
+            "tm",
+        ),
+    ]
+    return svg(
+        width,
+        height,
+        "Fit 2: when to keep the cache warm, when to compact",
+        f"A {count}-turn chat. {counted['n']} returns came inside the cache lifetime of {minutes:g} minutes, before "
+        f"{counted['c']} a ping kept the cache warm, and {counted['o']} found it expired: the history was cut on those "
+        f"turns and on no other. The last request holds {last['sent']:,} tokens instead of {last['full']:,}.",
         body,
     )
 
@@ -1018,6 +1294,8 @@ def workflow():
 
 FIGURES = {
     "headline": ("headline.svg", "live.json", headline),
+    "growth": ("chat-growth.svg", "chat-growth.json", growth),
+    "keep": ("fit-keep.svg", "keep.json", keep),
     "requests": ("requests.svg", "requests.json", requests),
     "breaks": ("breaks-cost.svg", "policy-grid.json", breaks),
     "agents": ("agents-cost.svg", "agents.json", agents),

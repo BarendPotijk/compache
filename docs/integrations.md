@@ -220,6 +220,7 @@ The following table summarizes the project’s published integration checks. Opt
 
 | | Checked against |
 |---|---|
+| Every row of the [results table](../README.md#every-integration-three-kinds-of-users): the three SDKs on their four APIs, a LangChain agent, LiteLLM, the proxy and `Live.exchange` | A law, a finance and a coding user on every test run, as the application is and with compache in it, against a stand-in that bills by Claude Sonnet 5.5's prices and cache rules. [What is played](../benchmarks/integrations/README.md) |
 | The four APIs through the OpenAI, Anthropic and Google GenAI SDKs, sync and async, whole and streamed, a LangChain agent, and LiteLLM | The SDKs themselves, on every test run, against a local stand-in for the provider |
 | The proxy | Standard-library callers and both SDKs, against the same stand-in |
 | OpenAI Agents SDK 0.26, Pydantic AI 2.74, LlamaIndex 0.14, Agno 3.2, AutoGen 0.7, Strands 1.66, Haystack 3.5, Langfuse 5.2, Instructor 1.17 | A conversation of four turns with a search tool on 2026-11-25, against the stand-in: earlier results were archived from the third turn on. Instructor's has no tool results, so it was recorded only |
