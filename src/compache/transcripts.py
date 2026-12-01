@@ -165,7 +165,7 @@ def _codex_usage(usage: dict) -> dict:
 def _codex(path: Path) -> Iterator[dict]:
     """The threads of one of Codex's session files."""
     parts: list[list[dict]] = [[]]
-    session, model = path.stem, None
+    session, task, model = path.stem, None, None
     waiting: list[dict] = []
     reply: dict | None = None
 
@@ -191,6 +191,7 @@ def _codex(path: Path) -> Iterator[dict]:
         kind, what = row.get("type"), payload.get("type")
         if kind == "session_meta":
             session = payload.get("id") or session
+            task = payload.get("session_id") or task
         elif kind == "turn_context":
             model = payload.get("model") or model
         elif kind == "compacted":
@@ -240,7 +241,7 @@ def _codex(path: Path) -> Iterator[dict]:
                 )
     close()
     for k, messages in enumerate(parts):
-        thread = _thread(f"{session}#{k + 1}" if k else session, messages, session)
+        thread = _thread(f"{session}#{k + 1}" if k else session, messages, task or session)
         if thread is not None:
             yield thread
 

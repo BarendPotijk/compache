@@ -221,6 +221,18 @@ class ReadTests(unittest.TestCase):
         # A patch inside a script quotes the file it patches.
         self.assertTrue(run.steps[2].needs)
 
+    def test_codex_worker_cannot_be_held_out_from_its_parent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("parent", "worker"):
+                rows = codex_rows(session=name)
+                rows[0]["payload"]["session_id"] = "parent"
+                written(Path(folder) / f"rollout-{name}.jsonl", rows)
+            parent, worker = transcripts.pull("codex", folder)[0]
+        self.assertEqual((parent["thread_id"], worker["thread_id"]), ("parent", "worker"))
+        fitted = compache.fit([parent], agent=True)
+        with self.assertRaisesRegex(compache.ContractError, "training task"):
+            compache.replay(fitted, [worker])
+
     def test_a_compacted_session_goes_on_as_another_thread(self):
         rows = claude_rows()
         more = claude_rows(calls=2)
