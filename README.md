@@ -114,7 +114,7 @@ compache wrap claude     # or codex, opencode, gemini and others
 
 Estimated savings with each integration, using a stand-in provider:
 
-| Integration | Law | Finance | Coding agent |
+| Integration | Law | Finance | Coding |
 |:--|:-:|:-:|:-:|
 | Anthropic SDK | 59% | 20% | 35% |
 | OpenAI SDK, Chat Completions | 59% | 20% | 35% |
