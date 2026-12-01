@@ -11,12 +11,69 @@ from test_agent_live import Agent, Chat, Claude, Clock, Codex, policy, result, w
 import compache
 from compache import agent
 from compache.agent_tools import tool_group
-from compache.record import load
+from compache.record import load, load_calls, thread_name
 
 FIXTURE = Path(__file__).resolve().parents[1] / "benchmarks" / "agent_tasks"
 
 
 class AgentTaskTests(unittest.TestCase):
+    def test_child_traffic_during_a_delegation_does_not_refresh_the_parent(self):
+        class ReviewTools(Claude):
+            def body(self, stream):
+                body = super().body(stream)
+                body["tools"].append(
+                    {
+                        "name": "delegate_review",
+                        "input_schema": {"type": "object", "properties": {}},
+                    }
+                )
+                return body
+
+        def delegate(request, count):
+            if count == 0 and any("Parent audit" in t for t in request["texts"]):
+                return {
+                    "text": "Delegate.",
+                    "tool": ("delegate_review", {"area": "tests"}),
+                }
+
+        for cap in (0, 1):
+            with self.subTest(cap=cap), tempfile.TemporaryDirectory() as folder:
+                artifact = dict(policy(rounds=None).artifact)
+                artifact["recipe"] = {
+                    **artifact["recipe"],
+                    "pings_by_tool": [[tool_group(["delegate_review"]), cap]],
+                }
+                clock = Clock()
+                model = FakeModel(worker(1, delegate), clock=clock)
+                live = compache.Live(
+                    compache.Policy(artifact), record=folder, clock=clock
+                )
+                parent = Agent(live, ReviewTools(), model, thread="parent")
+                child = Agent(live, ReviewTools(), model, thread="child")
+                parent.shape.ask("Parent audit " + "private parent evidence " * 600)
+                _, calls = parent.call()
+                self.assertEqual(calls[0][1], "delegate_review")
+                clock.at += 175
+                self.assertEqual(child.run("Check child material"), "All done.")
+                clock.at += 82
+                self.assertEqual(live.tick(), cap)
+                clock.at += 130
+                parent.shape.answer([(calls[0][0], result(1))])
+                self.assertEqual(parent.call()[0], "All done.")
+                rows = [
+                    r
+                    for r in load_calls(folder)
+                    if r["thread"] == thread_name("parent")
+                ]
+                self.assertEqual(
+                    [r["kind"] for r in rows], ["answer"] + ["ping"] * cap + ["answer"]
+                )
+                read = rows[-1]["usage"]["cache_read"]
+                if cap:
+                    self.assertGreater(read, 3000)
+                else:
+                    self.assertEqual(read, 0)
+
     def test_batch_identity_is_order_invariant_and_requires_all_names(self):
         self.assertEqual(tool_group(["search", "read"]), tool_group(["read", "search"]))
         self.assertNotEqual(tool_group(["read"]), tool_group(["read", "read"]))
