@@ -93,6 +93,7 @@ class Recorder:
         steps=(),
         carries: bool = False,
         cut: bool = False,
+        task_id: str | None = None,
     ) -> None:
         """One answered turn. `sizes` are bytes: `input`, `retrievals`, `output`, `system`, `tools`.
 
@@ -113,6 +114,8 @@ class Recorder:
             "calls": calls,
             "bytes": sizes,
         }
+        if task_id is not None:
+            row["task"] = self.name(task_id)
         if requested and requested != model:
             row["requested"] = requested
         if usage is not None:
@@ -137,6 +140,7 @@ class Recorder:
                     None if step["needs"] is None else list(step["needs"]),
                     step["input_tokens"],
                     step["thought_tokens"] if carries else 0,
+                    *([step["tool_group"]] if step.get("tool_group") else []),
                 ]
                 for step in steps
             ]
@@ -304,6 +308,8 @@ def _steps(name: str, rows, counts: list[int], cut: bool) -> list[dict]:
             step["input_tokens"] = counted
         if thought:
             step["thought_tokens"] = thought
+        if len(row) > 8 and row[8] is not None:
+            step["tool_group"] = row[8]
         for label in () if cut or needs is None else needs:
             turn, _, item = str(label)[1:].partition(".")
             if turn.isdigit() and item.isdigit() and 1 <= int(turn) <= len(counts):
@@ -398,6 +404,8 @@ def load(path: str | Path) -> tuple[list[dict], list[dict]]:
             continue
         first = turns[1][-1].get("bytes") or {}
         thread = {"thread_id": name, "provenance": SIZES_ONLY, "runs": runs}
+        if turns[1][-1].get("task"):
+            thread["task_id"] = turns[1][-1]["task"]
         if requested:
             thread["requested_model"] = requested.most_common(1)[0][0]
         if first.get("system"):

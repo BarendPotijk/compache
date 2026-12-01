@@ -37,6 +37,8 @@ due = session.complete(turn, "Friday.", usage={"prompt_tokens": 42, "completion_
 
 ## Schedule and account for sends
 
+For a delegated worker with its own model history, keep a separate session. The tool-aware agent policy accepts `tool_names=` in `session.replied` and can schedule a ping while the parent waits. [Example](agents.md#one-long-running-task)
+
 After a completed answer, use the epoch time returned by `complete` or read `session.next_ping_at`. A value of `None` means there is nothing to schedule. When a timer fires, call `ping(at=...)` again to check whether a request is still due. If it returns a turn, send that view with a minimal output limit and acknowledge the send with its own usage and completion time. Read `next_ping_at` again after acknowledgement. Missing usage cannot confirm a refresh.
 
 A session constructs views and consumes receipts. Your host performs and accounts for every provider request, including retries, tool continuations, reopens and pings. Keep the provider receipts alongside the send type if you need to reconcile charges. See [integrations](integrations.md) for modes that manage the request path for you.

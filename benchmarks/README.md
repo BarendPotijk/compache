@@ -24,6 +24,8 @@ Costs are modeled: every request and ping is priced with the provider's cache ru
 
 ## Coding agents
 
+[Single-task tool loops](agent_tasks/README.md) compares a pooled policy and a tool-aware policy with the same five-minute cache. Each synthetic parent delegates to workers with separate histories. The held-out replay counts the model calls of both.
+
 [Agents](agents/README.md): Claude Code and Codex live, next to Headroom and Kompressor, and 174 public runs modeled. Long sessions with Claude Code cost 51% to 85% less, and all configurations passed the 13-prompt task’s 14 hidden tests. In short Claude Code sessions, compache cost 16% less than the baseline and solved 24/34 issues versus 26/34.
 
 ## Other tools

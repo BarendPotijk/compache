@@ -61,13 +61,13 @@ def _opened(messages: list[dict]) -> int:
     return 0
 
 
-def _thread(name: str, messages: list[dict]) -> dict | None:
+def _thread(name: str, messages: list[dict], task: str) -> dict | None:
     """Messages as a thread, if anything in it was answered."""
     while messages and messages[0]["role"] != "user":
         messages = messages[1:]
     if not any(m["role"] == "assistant" for m in messages):
         return None
-    thread: dict[str, Any] = {"thread_id": name, "messages": messages}
+    thread: dict[str, Any] = {"thread_id": name, "task_id": task, "messages": messages}
     opened = _opened(messages)
     if opened:
         thread["system_bytes"] = opened
@@ -118,7 +118,9 @@ def _claude(path: Path) -> Iterator[dict]:
     for agent, parts in talks.items():
         for k, messages in enumerate(parts):
             name = f"{session}~{agent}" if agent else session
-            thread = _thread(f"{name}#{k + 1}" if k else name, _unnamed(messages))
+            thread = _thread(
+                f"{name}#{k + 1}" if k else name, _unnamed(messages), session
+            )
             if thread is not None:
                 yield thread
 
@@ -163,7 +165,7 @@ def _codex_usage(usage: dict) -> dict:
 def _codex(path: Path) -> Iterator[dict]:
     """The threads of one of Codex's session files."""
     parts: list[list[dict]] = [[]]
-    session, model = path.stem, None
+    session, task, model = path.stem, None, None
     waiting: list[dict] = []
     reply: dict | None = None
 
@@ -189,6 +191,7 @@ def _codex(path: Path) -> Iterator[dict]:
         kind, what = row.get("type"), payload.get("type")
         if kind == "session_meta":
             session = payload.get("id") or session
+            task = payload.get("session_id") or task
         elif kind == "turn_context":
             model = payload.get("model") or model
         elif kind == "compacted":
@@ -233,10 +236,12 @@ def _codex(path: Path) -> Iterator[dict]:
                 reply["content"].append({"type": "text", "text": text})
             else:
                 given = payload.get("arguments", payload.get("input"))
-                reply["content"].append({"type": "tool_use", "input": given})
+                reply["content"].append(
+                    {"type": "tool_use", "name": payload.get("name"), "input": given}
+                )
     close()
     for k, messages in enumerate(parts):
-        thread = _thread(f"{session}#{k + 1}" if k else session, messages)
+        thread = _thread(f"{session}#{k + 1}" if k else session, messages, task or session)
         if thread is not None:
             yield thread
 
@@ -366,6 +371,7 @@ def imported(folder: str | Path, agent: str, source=None, **window) -> dict:
                     ],
                     "input_tokens": step.input_tokens,
                     "thought_tokens": step.thought_tokens,
+                    "tool_group": step.tool_group,
                 }
                 for step in run.steps
             ]
@@ -373,6 +379,7 @@ def imported(folder: str | Path, agent: str, source=None, **window) -> dict:
             recorder.turn(
                 thread.thread_id,
                 run.run_index,
+                task_id=thread.task_id,
                 started_at=_moment(run.started_at),
                 ended_at=_moment(run.ended_at),
                 model=run.generation.model,

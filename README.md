@@ -9,7 +9,7 @@ Most tools handle context compaction and prompt caching separately, or link them
 - **Compacting rewrites the prompt prefix**, so it throws away the cache you were paying to keep.
 - **Keeping a cache warm costs in proportion to the prefix**, so it depends on what you kept.
 
-compache is a Python package for chatbots and coding agents that decides the two together, fitted to your own traffic. It has two goals: the lowest cost per run, and a request that still holds what the model needs.
+compache fits both decisions to your traces. For chatbots it learns what to keep between messages. For long-running agents, including coding agents, it learns which tool results to keep and when to ping while a subagent runs.
 
 ![Billed on Claude Haiku 5.5. Chatbot, 1,000 messages to a document chat: $2.68 without compache, $1.45 with, 125 and 135 of 208 answers right. Coding agent, a 13-prompt task in Claude Code: $0.33 without, $0.13 with, all 14 tests passed in both](docs/assets/headline.svg)
 
@@ -102,6 +102,7 @@ compache wrap claude     # or codex, opencode, gemini and others
 | A LangChain agent, a LangGraph workflow or a LiteLLM gateway | [The adapter for it](docs/integrations.md) |
 | A coding agent, or anything with a base URL | [`compache wrap`](docs/agents.md) or [the proxy](docs/integrations.md#the-proxy) |
 | A service that assembles its own prompts | [One session per conversation](docs/sessions.md) |
+| One long task with tool loops and delegated work | [Fit retention and cache pings by tool](docs/agents.md#one-long-running-task) |
 
 ## Results
 
@@ -111,7 +112,7 @@ compache wrap claude     # or codex, opencode, gemini and others
 - **Finance.** Questions on an annual report: quick follow-ups, back within a minute.
 - **Coding.** An agent in loops of tool calls, back after four minutes.
 
-How much less each one's application is billed with compache in it:
+Estimated savings with each integration, using a stand-in provider:
 
 | Integration | Law | Finance | Coding |
 |:--|:-:|:-:|:-:|
@@ -125,17 +126,23 @@ How much less each one's application is billed with compache in it:
 
 Every cell is an integration test that runs with the package's tests: the SDK or framework itself, on conversations the fit had not seen, against a stand-in provider that bills by Claude Sonnet 5.5's prices and cache rules. The app already uses prompt caching in both runs. Two APIs take no cache marks, so the 1-hour cache that law's long breaks call for cannot be asked there. Next to an app that already asks for the 1-hour cache itself, it is 35%, 25% and 12% less. [The users, and how it is run](benchmarks/integrations/README.md)
 
+| [Four synthetic release audits with subagents](benchmarks/agent_tasks/README.md) | Full history | Pooled compache | Fitted by tool |
+|:--|--:|--:|--:|
+| Modeled cost per task, Claude Sonnet 5.5 | $0.964 | $0.450 | $0.368 |
+| Saving against full history | — | 53% | 62% |
+
 ### Billed by the provider
 
-Live on Claude Haiku 5.5. As many answers were right and tasks solved with compache as without, except in the short sessions: 24 of 34 issues against 26.
+Live on Claude Haiku 5.5 unless noted. Both arms passed all 14 tests on the 13-prompt task. In short Claude Code sessions, compache solved 24 of 34 issues against 26.
 
-| | Without | With compache |
-|:--|--:|--:|
-| Document chat, per 1,000 messages | $2.68 | $1.45 |
-| Document chat, next to an app already on the 1-hour cache | $1.80 | $1.48 |
-| Claude Code, one task in 13 prompts | $0.33 | $0.13 |
-| Claude Code, 16 issues in one conversation | $0.98 | $0.15 |
-| Claude Code, sessions of five or six issues | $0.059 | $0.050 |
+| Workload | Without | With compache | Change in bill |
+|:--|--:|--:|--:|
+| Document chat, per 1,000 messages | $2.68 | $1.45 | 46% less |
+| Document chat, next to an app already on the 1-hour cache | $1.80 | $1.48 | 18% less |
+| Claude Code, one task in 13 prompts | $0.33 | $0.13 | 61% less |
+| Claude Code, 16 issues in one conversation | $0.98 | $0.15 | 84% less |
+| Claude Code, sessions of five or six issues | $0.059 | $0.050 | 16% less |
+| Codex on GPT-6 Luna, one task in 13 prompts | $0.058 | $0.063 | ≈9% more |
 
 It saves least in short sessions and where the cache outlasts the breaks: 2% to 5% on GPT-6 Luna, whose cache lasts half an hour. [Chats](benchmarks/live/README.md) · [1-hour cache and other tools](benchmarks/compare/README.md#live) · [Coding agents](benchmarks/agents/README.md#live)
 

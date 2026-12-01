@@ -453,7 +453,7 @@ class Policy:
     @property
     def max_pings(self) -> int:
         if self.agentic:
-            return max(self.recipe.tool_pings, self.recipe.user_pings)
+            return self.recipe.max_pings
         return (self.artifact.get("planner_options") or {}).get("max_pings", 1)
 
     def _per_1000(self, costs, count):
@@ -555,6 +555,16 @@ class Policy:
             if recipe.rounds is None
             else {"rounds": recipe.rounds, "ratio": recipe.ratio},
             "pings": {"tool": recipe.tool_pings, "user": recipe.user_pings},
+            **(
+                {"tool_keep_rounds": dict(recipe.keep_by_tool)}
+                if recipe.keep_by_tool
+                else {}
+            ),
+            **(
+                {"tool_ping_caps": dict(recipe.pings_by_tool)}
+                if recipe.pings_by_tool
+                else {}
+            ),
             "max_pings": self.max_pings,
             "cache_lifetime_seconds": self.cache_lifetime,
             "header_lifetime_seconds": self.header_lifetime,
@@ -907,14 +917,16 @@ class Session:
         text: str = "",
         calls=(),
         *,
+        tool_names=(),
         at=None,
         usage=None,
         place=None,
     ):
         """Record a reply that calls tools, and so does not end `turn`. Returns when the next ping is due.
 
-        `text` is what it said and `calls` the arguments of its tool calls. An
-        agent's policy learns from it what the provider holds in its cache and
+        `text` is what it said and `calls` the arguments of its tool calls.
+        Optional `tool_names` lists the tools dispatched together. An agent's
+        policy learns from the receipt what the provider holds in its cache and
         when a ping is due while the tools run. Without it the policy goes by
         its own count. `place` says which message will carry the reply, where
         that keeps the reply's reasoning in later requests.
@@ -929,6 +941,7 @@ class Session:
             at=time.time() if at is None else at,
             text=text,
             calls=calls,
+            tool_names=tool_names,
             output_tokens=counted.get("output"),
             thought=_thought(usage),
             place=place,
