@@ -7,6 +7,7 @@ so that a figure and the text beside it cannot come to say different things.
 
 import json
 import re
+import runpy
 import unittest
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -52,6 +53,28 @@ class ReadmeNumbers(unittest.TestCase):
     def shows(self, text: str, *said: str) -> None:
         for piece in said:
             self.assertIn(piece, text)
+
+    def test_release_audit_table_matches_held_out_replay(self):
+        fixture = ROOT / "benchmarks" / "agent_tasks"
+        results = runpy.run_path(str(fixture / "run.py"))["compare"]()
+        tasks = {
+            json.loads(row)["task_id"]
+            for row in (fixture / "heldout.jsonl").read_text().splitlines()
+        }
+        pooled, fitted = results["pooled"], results["tool_aware"]
+        factor = fitted["calls"] / (1000 * len(tasks))
+        costs = (
+            fitted["cost_per_1000_calls"]["keep_everything"],
+            pooled["cost_per_1000_calls"]["policy"],
+            fitted["cost_per_1000_calls"]["policy"],
+        )
+        self.shows(
+            section("### Every integration, three kinds of users"),
+            "| Modeled cost per task, Claude Sonnet 5.5 | "
+            + " | ".join(dollars(c * factor, "0.001") for c in costs)
+            + " |",
+            f"| Saving against full history | — | {percent(pooled['saving'])} | {percent(fitted['saving'])} |",
+        )
 
     def test_the_headline_and_what_providers_billed(self):
         answers, live = data("answers.json"), data("live.json")
