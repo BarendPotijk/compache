@@ -77,6 +77,30 @@ Use the same integration as the application that owns the model call:
 
 To control when policies change, record with `record="compache-record"`, run `compache fit compache-record -o policy.json`, and give the resulting file to your integration. Tool loops can supply evidence of which results subsequent replies used. To inspect the starting agent policy, run `compache default --agent --model claude-sonnet-5-5`.
 
+## One long-running task
+
+A parent that calls a tool 30 times while solving one request has one turn and 31 model calls. Each returned batch of results is a chance to compact. A worker with its own model history gets its own context and clock. A worker's call cannot refresh its parent's private prefix.
+
+The SDK wrapper and proxy read tool names from model replies. Use the usual `record` or `learn` integration. For a host-managed loop, pass the names alongside the arguments when the model dispatches tools:
+
+```python
+parent = policy.session("audit/parent")
+turn = parent.prepare("Audit this release.")
+# After the model asks to delegate, schedule the timer returned by replied().
+due = parent.replied(turn, calls=[{"area": "tests"}],
+                     tool_names=["delegate_review"], usage=dispatch_usage)
+# The worker uses its own session. When its result is ready:
+turn = parent.extend(turn, [review_result])
+```
+
+In the wrapper and proxy the timer is managed for you. In a host-managed loop, a due ping while a tool runs repeats the parent's last provider request with a minimal output limit. Keep its original tool definitions, message order and provider cache markers. Record the ping's own receipt with `parent.ping_sent(...)`. A resumed parent supersedes its pending timer. [Session lifecycle](sessions.md)
+
+The fitter uses the interval between a tool dispatching model call and the next call in the same context. It prices candidate ping caps on the training traces at the configured TTL. It also measures how many result rounds pass before a later call needs each tool's output. A frequently reused source can stay in full while intervening search results become reopenable notices. The fitted retention floor applies across dependency-bearing calls. Missing tool identities and sparsely observed batches use the pooled policy.
+
+To look up a named tool in the fitted policy, use `policy.recipe.wait_cap(compache.tool_group(["delegate_review"]))`. For parallel tools, pass all dispatched names together.
+
+For exported traces, use one `thread_id` per model history and the same optional `task_id` for the parent and its descendants. Split by whole task. Supply the dispatched names as `tool_names` on each model step in a simplified runs export. Tools dispatched together form one batch, regardless of order. Metadata recordings store a fingerprint of that batch. The planner uses the parent's actual resumption time, including joins across workers. [Synthetic traces and offline comparison](../benchmarks/agent_tasks/README.md)
+
 ## What it saves
 
 ![Long Claude Code sessions on Claude Haiku 5.5, the bill after the last prompt. One task in 13 prompts: alone $0.33, Headroom $0.40, Kompressor $0.28, compache $0.13. 16 issues in one conversation: alone $0.98, compache $0.15. Alone and compache are averages of two runs](assets/agents-live.svg)

@@ -17,6 +17,7 @@ compaction, or opt into sampled labeling requests to the provider with sample=0.
 __version__ = "0.15.4"
 
 from . import langchain, langfuse, litellm, mlflow, otel
+from .agent_tools import tool_group
 from .api import Policy, Session, Turn, fit, replay
 from .defaults import default_policy
 from .errors import ContractError
@@ -53,5 +54,6 @@ __all__ = [
     "profile",
     "replay",
     "thread",
+    "tool_group",
     "wrap",
 ]

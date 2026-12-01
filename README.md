@@ -102,6 +102,7 @@ compache wrap claude     # or codex, opencode, gemini and others
 | A LangChain agent, a LangGraph workflow or a LiteLLM gateway | [The adapter for it](docs/integrations.md) |
 | A coding agent, or anything with a base URL | [`compache wrap`](docs/agents.md) or [the proxy](docs/integrations.md#the-proxy) |
 | A service that assembles its own prompts | [One session per conversation](docs/sessions.md) |
+| One long task with tool loops and delegated work | [Fit retention and cache pings by tool](docs/agents.md#one-long-running-task) |
 
 ## Results
 

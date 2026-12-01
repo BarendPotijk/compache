@@ -43,6 +43,7 @@ from typing import Any, Callable, Iterator
 from ._call_ledger import CallLedger
 from . import notes as notes_
 from . import wire
+from .agent_tools import tool_group
 from .api import Policy
 from .learn import Learner
 from .models import binds_reasoning, drops_reasoning_on_edits
@@ -1596,6 +1597,7 @@ class Live:
                         pending.turn,
                         said or "",
                         [c.get("arguments") for c in calls],
+                        tool_names=[c.get("name") for c in calls],
                         at=self._now(conversation),
                         usage=usage,
                     )
@@ -3293,6 +3295,7 @@ class Live:
             pending.turn,
             text,
             [made.get("arguments") for made in calls],
+            tool_names=[made.get("name") for made in calls],
             at=self._now(conversation),
             # What was billed for everything says nothing of the view.
             usage=None if pending.whole else pending.last_usage,
@@ -3337,6 +3340,7 @@ class Live:
                 "started_at": pending.sent_at,
                 "ended_at": self._now(conversation),
                 "results": len(pending.seen),
+                "tool_group": tool_group(made.get("name") for made in calls),
                 "bytes": _size(said),
                 # A request with something out of view does not say how large the conversation is.
                 "input_tokens": None if pending.cut else counted.get("input"),

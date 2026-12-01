@@ -26,6 +26,7 @@ import json
 from bisect import bisect_left, insort
 from dataclasses import asdict, dataclass, replace
 
+from .agent_tools import ToolEvidence, check_group, tool_group
 from .errors import ContractError
 from .labels import normalize_label
 from .models import binds_reasoning
@@ -89,6 +90,8 @@ class AgentRecipe:
     # Most keep-warm pings while a tool runs, and while a user is away.
     tool_pings: int = 0
     user_pings: int = 0
+    keep_by_tool: tuple[tuple[str, int], ...] = ()
+    pings_by_tool: tuple[tuple[str, int], ...] = ()
 
     def __post_init__(self):
         if self.rounds is not None:
@@ -97,6 +100,31 @@ class AgentRecipe:
             number(self.ratio, "ratio", 0)
         number(self.tool_pings, "tool_pings", 0, 60, integer=True)
         number(self.user_pings, "user_pings", 0, 60, integer=True)
+        for field in ("keep_by_tool", "pings_by_tool"):
+            rules = []
+            for group, value in getattr(self, field):
+                check_group(group)
+                if field == "keep_by_tool":
+                    number(value, field, 1, integer=True)
+                else:
+                    number(value, field, 0, 60, integer=True)
+                rules.append((group, value))
+            if len(dict(rules)) != len(rules):
+                raise ContractError(f"duplicate group in {field}")
+            object.__setattr__(self, field, tuple(sorted(rules)))
+
+    def wait_cap(self, group):
+        return (
+            dict(self.pings_by_tool).get(group, self.tool_pings)
+            if self.pings_by_tool
+            else self.tool_pings
+        )
+
+    @property
+    def max_pings(self):
+        return max(
+            self.tool_pings, self.user_pings, *(n for _, n in self.pings_by_tool)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +144,7 @@ class Call:
     tool: bool
     # Reasoning of the reply before it that the request carries.
     thought: int = 0
+    tool_group: str | None = None
 
 
 class Talk(list):
@@ -123,6 +152,7 @@ class Talk(list):
 
     # Tokens of the instructions and tools that open every request.
     header: int = 0
+    task_id: str | None = None
     # When calls were made behind the same ones, in any conversation.
     times: list[float] = []
 
@@ -203,7 +233,13 @@ class Flow:
         return made
 
     def add(
-        self, tokens: int, name=None, *, again: bool = False, held: bool = False
+        self,
+        tokens: int,
+        name=None,
+        *,
+        again: bool = False,
+        held: bool = False,
+        group=None,
     ) -> None:
         """Something joined the end. `again` marks what leaves no notice: a result that was fetched
         back, and the model's reasoning, which is `held` until `release` while its turn goes on.
@@ -211,7 +247,11 @@ class Flow:
         self.shown.append(tokens)
         self.whole.append(tokens)
         self.names.append((name, again) if name is not None else None)
-        self.round.append(self.rounds)
+        extra = 0
+        if group and self.recipe.keep_by_tool and self.recipe.rounds is not None:
+            keep = dict(self.recipe.keep_by_tool).get(group, self.recipe.rounds)
+            extra = max(0, keep - self.recipe.rounds)
+        self.round.append(self.rounds + extra)
         self.size += tokens
         if name is None:
             return
@@ -272,16 +312,18 @@ class Flow:
     def _before(self, first: int) -> int:
         """How many tokens go out ahead of block `first`."""
         at, tokens = self.ahead
+        if first < at:
+            at, tokens = 0, 0
         if first != at:
             tokens += sum(self.shown[at:first])
-            self.ahead = (first, tokens)
+        self.ahead = (first, tokens)
         return tokens
 
-    def _lost(self, first: int) -> list[int]:
+    def _lost(self, first: int, eligible: list[int]) -> list[int]:
         """Reasoning that a cut at block `first` would take along: it was made behind what goes."""
         if not self.binds:
             return []
-        goes = set(self.live[: self.ripe])
+        goes = set(eligible)
         return [i for i in self.reasons if i > first and i not in goes]
 
     def _pays(self, at: float, before: int, lost: list[int]) -> bool:
@@ -323,21 +365,29 @@ class Flow:
             # There is no room for that, or it is paid for dearer.
             self.longer, self.ripe, self.freed, self.ahead = 0, 0, 0, (0, 0)
         limit, live = self.rounds - self.recipe.rounds - self.longer, self.live
-        # They arrived in order, so the first that stays ends the search.
-        while self.ripe < len(live) and self.round[live[self.ripe]] <= limit:
-            i = live[self.ripe]
-            self.freed += self.whole[i] - (0 if self.names[i][1] else self.notice)
-            self.ripe += 1
-        if not self.ripe:
+        if self.recipe.keep_by_tool:
+            # A durable result can precede a disposable one. Keep wire order for cache pricing.
+            eligible = [i for i in live if self.round[i] <= limit]
+            self.freed = sum(
+                self.whole[i] - (0 if self.names[i][1] else self.notice)
+                for i in eligible
+            )
+        else:
+            while self.ripe < len(live) and self.round[live[self.ripe]] <= limit:
+                i = live[self.ripe]
+                self.freed += self.whole[i] - (0 if self.names[i][1] else self.notice)
+                self.ripe += 1
+            eligible = live[: self.ripe]
+        if not eligible:
             return []
-        first = live[0]
-        before, lost = self._before(first), self._lost(first)
+        first = eligible[0]
+        before, lost = self._before(first), self._lost(first, eligible)
         if not self._pays(at, before, lost):
             return []
         if self.warm(at):
             self.cached = min(self.cached, before)
         went = []
-        for i in [*live[: self.ripe], *lost]:
+        for i in [*eligible, *lost]:
             name, again = self.names[i]
             self.size -= self.shown[i] - (0 if again else self.notice)
             self.shown[i] = 0 if again else self.notice
@@ -346,9 +396,14 @@ class Flow:
             else:
                 self.archived.add(name)
             went.append((name, again))
-        self.ended = live[self.ripe - 1]
-        self.live, self.ripe, self.freed = live[self.ripe :], 0, 0
-        gone = {*live[: len(live) - len(self.live)], *lost}
+        self.ended = eligible[-1]
+        gone = {*eligible, *lost}
+        self.live = (
+            [i for i in live if i not in gone]
+            if self.recipe.keep_by_tool
+            else live[self.ripe :]
+        )
+        self.ripe, self.freed = 0, 0
         self.reasons = [i for i in self.reasons if i not in gone]
         if lost:
             self.live = [i for i in self.live if i not in gone]
@@ -369,6 +424,18 @@ class Flow:
         """How long after a request or ping the next ping is due."""
         ttl = self.spec.cache_ttl_seconds
         return ttl - min(PING_LEAD_SECONDS, ttl / 4)
+
+    def ping_times(self, end, cap):
+        """Times the last sent prefix can be refreshed once its reply is available."""
+        if (
+            not cap
+            or not self.cached
+            or self.cached < self.spec.cache_min_tokens
+            or not self.warm(end)
+        ):
+            return ()
+        first = max(end, self.at + self.interval)
+        return tuple(first + n * self.interval for n in range(cap))
 
 
 # -- recorded conversations ------------------------------------------------------
@@ -414,6 +481,7 @@ def calls_of(thread, spec: ModelSpec, header_tokens: int = 0) -> Talk:
     are off by as much as they were there.
     """
     calls = Talk()
+    calls.task_id = thread.task_id
     calls.header = said = header_tokens
     held = known = measured = thought = 0
     for run in thread.runs:
@@ -461,6 +529,7 @@ def calls_of(thread, spec: ModelSpec, header_tokens: int = 0) -> Talk:
                     else frozenset(n for n in needs if n not in fresh),
                     k + 1 < len(steps),
                     thought,
+                    run.steps[k].tool_group if run.steps else None,
                 )
             )
             said, thought = reply, after
@@ -504,8 +573,13 @@ def _priced(conversation, recipe, spec, reserve, header, heeded=True):
         flow.add(call.said)
         if call.found:
             flow.rounds += 1
+            group = (
+                conversation[i - 1].tool_group
+                if i and conversation[i - 1].tool
+                else None
+            )
             for name, tokens in call.found:
-                flow.add(tokens, name)
+                flow.add(tokens, name, group=group)
         cuts += bool(flow.cut(call.at))
         if opens and not flow.warm(call.at):
             # The conversation has gone from the cache. What opens it may be there still.
@@ -526,16 +600,16 @@ def _priced(conversation, recipe, spec, reserve, header, heeded=True):
             flow.sent(call.at)
             for name in lost:
                 flow.add(flow.sizes[name], name, again=True)
+            if flow.size > flow.cap:
+                return None
+            peak = max(peak, flow.size)
         cost += flow.charge(call.at, call.output)
         flow.sent(call.at)
-        most = recipe.tool_pings if call.tool else recipe.user_pings
+        most = recipe.wait_cap(call.tool_group) if call.tool else recipe.user_pings
         if most:
             back = conversation[i + 1].at if i + 1 < len(conversation) else None
-            for n in range(1, most + 1):
-                due = call.at + n * flow.interval
-                if due < call.end or (back is not None and due >= back):
-                    break
-                if flow.size < spec.cache_min_tokens:
+            for due in flow.ping_times(call.end, most):
+                if back is not None and due >= back:
                     break
                 cost += flow.charge(due, spec.ping_output_tokens)
                 flow.sent(due)
@@ -707,26 +781,27 @@ def fit_agent(
         raise ContractError("fitting an agent's policy needs recorded calls")
     specs = {s.cache_ttl_seconds: s for s in (spec, *lifetimes)}
     cuts = _cuts(conversations, spec)
+    evidence = ToolEvidence(conversations)
     known = sum(c.needs is not None for calls in conversations for c in calls)
     relying = sum(bool(c.needs) for calls in conversations for c in calls)
     rows = []
 
     def price(recipe, asked, header=None):
         result = simulate(conversations, recipe, asked, reserve, header)
-        if result is not None:
-            rows.append(
-                {
-                    "recipe": asdict(recipe),
-                    "cache_ttl_seconds": asked.cache_ttl_seconds,
-                    "header_ttl_seconds": (header or asked).cache_ttl_seconds,
-                    "cost": result["cost"],
-                    "coverage": result["coverage"],
-                    "missed_calls": result["missed"],
-                    "pings": result["pings"],
-                    "cuts": result["cuts"],
-                }
-            )
-        return result
+        if result is None:
+            return None
+        row = {
+            "recipe": asdict(recipe),
+            "cache_ttl_seconds": asked.cache_ttl_seconds,
+            "header_ttl_seconds": (header or asked).cache_ttl_seconds,
+            "cost": result["cost"],
+            "coverage": result["coverage"],
+            "missed_calls": result["missed"],
+            "pings": result["pings"],
+            "cuts": result["cuts"],
+        }
+        rows.append(row)
+        return row
 
     def allowed(row):
         # With no observed dependencies, coverage is unmeasured. For sparse
@@ -737,7 +812,11 @@ def fit_agent(
         price(AgentRecipe(), asked)
         for recipe in cuts:
             price(recipe, asked)
-    # Pings cost and save the same whatever else goes out, so only the best cuts are tried with them.
+            if known >= _LEAST_KNOWN:
+                keep = evidence.keep(recipe.rounds, floor)
+                if keep:
+                    price(replace(recipe, keep_by_tool=keep), asked)
+    # Limit the joint search to the leading no-ping cuts per TTL and full history.
     best: dict = {}
     for row in sorted(filter(allowed, rows), key=lambda r: r["cost"]):
         best.setdefault(row["cache_ttl_seconds"], []).append(
@@ -747,7 +826,7 @@ def fit_agent(
         ttl: [s for s in specs.values() if s.cache_ttl_seconds > ttl] for ttl in specs
     }
     for ttl, recipes in best.items():
-        for recipe in {*recipes[:4], AgentRecipe()}:
+        for recipe in dict.fromkeys([*recipes[:4], AgentRecipe()]):
             paid = {}
             for tool in _TOOL_PINGS[1:] if pings else ():
                 result = price(replace(recipe, tool_pings=tool), specs[ttl])
@@ -770,6 +849,7 @@ def fit_agent(
                 r["cache_ttl_seconds"],
                 r["header_ttl_seconds"],
                 r["recipe"]["tool_pings"] + r["recipe"]["user_pings"],
+                len(r["recipe"].get("pings_by_tool", ())),
             ),
         )
 
@@ -778,6 +858,41 @@ def fit_agent(
         raise ContractError(
             "no candidate policy fits the context window and retention minimum on these conversations"
         )
+    # Refine the best pooled policies under each lifetime. Price every proposed override
+    # on complete training conversations so a refreshed prefix also changes the next cut.
+    if pings and evidence.groups:
+        starts = {}
+        for row in sorted(usable, key=lambda r: r["cost"]):
+            key = row["cache_ttl_seconds"], row["header_ttl_seconds"]
+            starts.setdefault((*key, "best"), row)
+            if row["recipe"]["rounds"] is None:
+                starts.setdefault((*key, "whole"), row)
+        for key, initial in starts.items():
+            if key[-1] == "whole" and initial is starts[(*key[:2], "best")]:
+                continue
+            ttl = initial["cache_ttl_seconds"]
+            if ttl <= 0:
+                continue
+            asked = specs[ttl]
+            header = specs[initial["header_ttl_seconds"]]
+            current = initial
+            interval = Flow(asked, AgentRecipe()).interval
+            for group in evidence.ping_groups(interval):
+                recipe = AgentRecipe(**current["recipe"])
+                options = [current]
+                for cap in evidence.ping_caps(group, ttl, interval):
+                    if cap == recipe.wait_cap(group):
+                        continue
+                    overrides = dict(recipe.pings_by_tool)
+                    overrides[group] = cap
+                    tuned = replace(recipe, pings_by_tool=tuple(overrides.items()))
+                    result = price(
+                        tuned, asked, header if header is not asked else None
+                    )
+                    if result is not None and allowed(result):
+                        options.append(result)
+                current = cheapest(options)
+        usable = [r for r in rows if allowed(r)]
     chosen = cheapest(usable)
     whole = [r for r in usable if r["recipe"]["rounds"] is None]
     plain = [
@@ -787,6 +902,7 @@ def fit_agent(
         and r["header_ttl_seconds"] == spec.cache_ttl_seconds
         and not r["recipe"]["tool_pings"]
         and not r["recipe"]["user_pings"]
+        and not r["recipe"].get("pings_by_tool")
     ]
     keep = plain[0]["cost"] if plain else None
     asked = specs[chosen["cache_ttl_seconds"]]
@@ -813,6 +929,7 @@ def fit_agent(
             "candidates": rows,
         },
         "training_threads": sorted(digest(t.thread_id) for t in threads),
+        "training_tasks": sorted({digest(t.task_id) for t in threads}),
     }
 
 
@@ -822,6 +939,11 @@ def replay_agent(
     """What a policy would have cost on other conversations, next to keeping everything."""
     threads = list(threads)
     require_held_out(threads, artifact["training_threads"])
+    trained = set(artifact.get("training_tasks", artifact["training_threads"]))
+    if any(digest(t.task_id) in trained for t in threads):
+        raise ContractError(
+            "held-out evaluation includes a context from a training task"
+        )
     spec = ModelSpec.from_dict(artifact["model_spec"])
     standard = ModelSpec.from_dict(
         artifact.get("standard_spec", artifact["model_spec"])
@@ -902,6 +1024,12 @@ def sentences(recipe: AgentRecipe) -> list[str]:
                 " once the cache has expired, or once they are "
                 f"{recipe.ratio:g} times as large as what follows them."
             )
+    if recipe.keep_by_tool:
+        lines.append(
+            "Keep results from selected tool batches longer ("
+            + ", ".join(f"{group}: {n} rounds" for group, n in recipe.keep_by_tool)
+            + ")."
+        )
     pings = []
     if recipe.tool_pings:
         pings.append(f"{_count(recipe.tool_pings, 'keep-warm ping')} while a tool runs")
@@ -909,8 +1037,16 @@ def sentences(recipe: AgentRecipe) -> list[str]:
         noun = "" if pings else " keep-warm ping" + "s" * (recipe.user_pings != 1)
         pings.append(f"{recipe.user_pings}{noun} while a user is away")
     lines.append(
-        f"Send up to {' and '.join(pings)}." if pings else "Send no keep-warm pings."
+        f"Send up to {' and '.join(pings)}."
+        if pings
+        else "Default to no keep-warm pings."
     )
+    if recipe.pings_by_tool:
+        lines.append(
+            "Ping caps for specific tool batches: "
+            + ", ".join(f"{group}: {n}" for group, n in recipe.pings_by_tool)
+            + "."
+        )
     return lines
 
 
@@ -944,6 +1080,8 @@ class AgentEngine:
         # Tokens of text the turn's replies have added so far.
         self._spoken = 0
         self._due: tuple = ()
+        self._tool_group = None
+        self._last_view = None
         # What has joined since the provider last counted: the block, and its tokens by our ruler.
         self._fresh: list = []
         # What tool results came to by the provider's count and by our ruler, and the ratio of the two.
@@ -1013,7 +1151,7 @@ class AgentEngine:
                     named = None
                 else:
                     self._pictures[named] = round(ruled * self._off)
-            self._joins(ruled, named)
+            self._joins(ruled, named, group=self._tool_group if named else None)
 
     @property
     def left_more(self) -> int:
@@ -1022,9 +1160,9 @@ class AgentEngine:
         gone = (n for n in self._pictures if self.flow.gone(n))
         return sum(max(0, sizes[n] - self._pictures[n]) for n in gone)
 
-    def _joins(self, ruled: int, name=None) -> None:
+    def _joins(self, ruled: int, name=None, *, group=None) -> None:
         self._fresh.append((len(self.flow.shown), ruled))
-        self.flow.add(round(ruled * self._off), name)
+        self.flow.add(round(ruled * self._off), name, group=group)
 
     def elsewhere(self, plan, answer) -> None:
         """A turn went to another model: it joins the conversation, and nothing of it is cached for this one."""
@@ -1054,9 +1192,8 @@ class AgentEngine:
             "went": tuple(went),
             "holds": self.holds,
         }
-        return AgentPlan(
-            request, AgentView(parts, archived, max(0, self.flow.size)), decision
-        )
+        self._last_view = AgentView(parts, archived, max(0, self.flow.size))
+        return AgentPlan(request, self._last_view, decision)
 
     def prepare(self, request, *, started_at, system_prompt, tools, **_) -> AgentPlan:
         self._begins(request.run_id)
@@ -1064,6 +1201,7 @@ class AgentEngine:
             header = f"{system_prompt or ''}{json.dumps(tools) if tools else ''}"
             self._joins(self.spec.text_tokens(header))
         self._spoken = 0
+        self._tool_group = None
         self.flow.release()
         if self._keeps_thoughts is False:
             self._drop(self._thoughts)
@@ -1202,9 +1340,7 @@ class AgentEngine:
 
     def _wait(self, most, at) -> None:
         flow = self.flow
-        if most and flow.cached and flow.size <= flow.cap:
-            times = (self._sent_at + n * flow.interval for n in range(1, most + 1))
-            self._due = tuple(due for due in times if due >= at)
+        self._due = flow.ping_times(at, most) if flow.size <= flow.cap else ()
 
     def replied(
         self,
@@ -1213,6 +1349,7 @@ class AgentEngine:
         at,
         text="",
         calls=(),
+        tool_names=(),
         output_tokens=None,
         thought=0,
         place=None,
@@ -1232,7 +1369,8 @@ class AgentEngine:
         self.flow.add(
             visible if output_tokens is None else max(0, output_tokens - thought)
         )
-        self._wait(self.recipe.tool_pings, at)
+        self._tool_group = tool_group(tool_names)
+        self._wait(self.recipe.wait_cap(self._tool_group), at)
 
     def complete(
         self, plan, answer, *, ended_at, thought=0, place=None, **counters
@@ -1282,14 +1420,16 @@ class AgentEngine:
             # Too late: what it would keep alive is gone, and it would pay to write it again.
             self._due = ()
             return None
-        return AgentView((), frozenset(self.flow.archived), max(0, self.flow.size))
+        return self._last_view
 
     def acknowledge_ping(
         self, *, run_id, at, completed_at=None, output_tokens=None, **counters
     ) -> bool:
         """Take a ping's usage. One that read nothing has kept nothing warm: no more are sent."""
         read = counters.get("cached_input_tokens")
-        if not counters or (read is not None and read < self.flow.cached / 2):
+        if not self._due or at < self._due[0]:
+            return False
+        if not self.flow.warm(at) or read is None or read < self.flow.cached / 2:
             # It read nothing, or only what opens every request: the conversation is not kept by it.
             self._due = ()
             return False
