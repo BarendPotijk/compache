@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   lint:
-    # Lint, formatting and types, with the versions the dev group pins.
+    # Lint, formatting and types, with the versions the dev group allows.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

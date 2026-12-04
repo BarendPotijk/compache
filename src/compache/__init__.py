@@ -14,8 +14,7 @@ Metadata-only chat records can fit caching. Supply dependency labels to fit chat
 compaction, or opt into sampled labeling requests to the provider with sample=0.1.
 """
 
-from importlib.metadata import PackageNotFoundError
-from importlib.metadata import version as _installed
+from importlib import metadata as _metadata
 
 from . import langchain, langfuse, litellm, mlflow, otel
 from .agent_tools import tool_group
@@ -31,9 +30,9 @@ from .threads import Thread, load_threads
 from .wrap import async_http_client, http_client, thread, wrap
 
 try:
-    # The one place a version is written is pyproject.toml.
-    __version__ = _installed("compache")
-except PackageNotFoundError:
+    # As the installed package says, which has it from pyproject.toml.
+    __version__ = _metadata.version("compache")
+except _metadata.PackageNotFoundError:
     # A source tree that was never installed, as under PYTHONPATH=src.
     __version__ = "0+unknown"
 

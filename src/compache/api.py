@@ -135,7 +135,7 @@ def fit(
     model: Model | None = None,
     system_prompt: str | None = None,
     tools: Iterable[dict] | None = None,
-    observed_until: str | float | None = None,
+    observed_until: str | None = None,
     min_retention: float | None = None,
     **options: Any,
 ) -> Policy:
@@ -262,7 +262,7 @@ def replay(
     threads: Rows,
     labels: Rows | None = None,
     *,
-    observed_until: str | float | None = None,
+    observed_until: str | None = None,
     **options: Any,
 ) -> dict:
     """Price a fitted policy on threads it has not seen, against keeping everything.

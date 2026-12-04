@@ -5,6 +5,7 @@ import json
 import tempfile
 import tomllib
 import unittest
+from importlib import metadata
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -196,10 +197,18 @@ class CommandTests(unittest.TestCase):
         )
 
     def test_the_version_is_the_one_pyproject_declares(self):
-        project = Path(__file__).parent.parent / "pyproject.toml"
-        declared = tomllib.loads(project.read_text("utf-8"))["project"]["version"]
-        # A source tree that was never installed has no version to report.
-        self.assertIn(compache.__version__, (declared, "0+unknown"))
+        root = Path(__file__).parent.parent
+        project = tomllib.loads((root / "pyproject.toml").read_text("utf-8"))
+        declared = project["project"]["version"]
+        # The Hermes plugin names it too.
+        plugin = (root / "integrations" / "hermes" / "plugin.yaml").read_text("utf-8")
+        self.assertIn(f"\nversion: {declared}\n", plugin)
+        try:
+            installed = metadata.version("compache")
+        except metadata.PackageNotFoundError:
+            self.skipTest("compache is not installed: a source tree has no version")
+        # After a new version in pyproject.toml, install again: `pip install -e .`
+        self.assertEqual((compache.__version__, installed), (declared, declared))
 
     def test_models_lists_the_price_sheet(self):
         status, out, _ = run("models")
