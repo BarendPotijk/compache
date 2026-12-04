@@ -13,6 +13,8 @@ build/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
+.coverage
+htmlcov/
 
 # data and fitted policies
 *.db

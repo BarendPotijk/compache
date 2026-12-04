@@ -17,7 +17,7 @@ python -m pytest -q                        # about five minutes
 node --test site/*.test.mjs                # the calculator
 ```
 
-CI runs the same four. The tests for the SDK adapters skip unless the SDKs are installed. CI's `sdks` job installs their latest, and the workflow runs weekly as well, because those packages change without a commit here.
+CI runs the same four, and on one Python version measures what the tests reach: `coverage report` fails under the floor in `pyproject.toml`. To see the report yourself, run `coverage run -m pytest -q` and then `coverage report`. The tests for the SDK adapters skip unless the SDKs are installed. CI's `sdks` job installs their latest, and the workflow runs weekly as well, because those packages change without a commit here.
 
 ## What the code keeps to
 
