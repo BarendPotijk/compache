@@ -245,6 +245,47 @@ class ReadmeNumbers(unittest.TestCase):
             f"it is {shares[0]}, {shares[1]} and {shares[2]} less",
         )
 
+    def test_the_result_figures_say_what_the_tables_say(self):
+        results = data("results.json")
+        # The ranges are those of the benchmarks' own page, and the front page's description repeats them.
+        page = (ROOT / "benchmarks" / "README.md").read_text("utf-8").splitlines()
+        for row in results["measured"]:
+            saving = f"{percent(row['low'])} to {percent(row['high'])}"
+            line = next(
+                line
+                for line in page
+                if line.startswith((f"| [{row['name']}]", f"| {row['name']} |"))
+            )
+            self.assertTrue(line.endswith(f"| {saving} |"), line)
+            self.assertRegex(
+                section("### Three benchmarks"),
+                rf"{row['name']}, [^:.]+: {saving} less",
+            )
+        # Every bar of the billed figure is a row of the table under it, in the table's order.
+        billed = section("### Billed by the provider")
+        table = [
+            [cell.strip() for cell in line.strip("|").split("|")]
+            for line in billed.splitlines()
+            if line.startswith("| ") and "$" in line
+        ]
+        bars = [row for group in results["billed"] for row in group["rows"]]
+        self.assertEqual(len(bars), len(table))
+        for bar, (_, without, with_, change) in zip(bars, table):
+            places = "0.001" if bar["without"] < 0.1 else "0.01"
+            self.assertEqual(
+                (without, with_),
+                (dollars(bar["without"], places), dollars(bar["with"], places)),
+            )
+            way = "less" if bar["change"] < 0 else "more"
+            self.assertEqual(change.lstrip("≈"), f"{percent(abs(bar['change']))} {way}")
+            # The change is the one the two bills give, as far as their rounding tells.
+            self.assertAlmostEqual(
+                bar["with"] / bar["without"] - 1, bar["change"], delta=0.01
+            )
+            self.assertIn(
+                f"{percent(abs(bar['change']))} {way}", billed.split("<details>")[0]
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

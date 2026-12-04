@@ -1,58 +1,56 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="400" viewBox="0 0 880 400" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="337" viewBox="0 0 760 337" role="img" aria-labelledby="t d">
 <title id="t">What each turn costs as a chat grows</title>
 <desc id="d">Modeled cost of each turn of a 30-turn chat on Claude Sonnet 5.5. With the whole history and prompt caching a turn goes from $0.08 to $0.82. Whole history with prompt caching $16.48 for the chat. OpenClaw&#x27;s defaults $7.69 for the chat. compache $3.47 for the chat.</desc>
 <style>
-text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:12px;fill:#0b0b0b}
-.surface{fill:#fcfcfb;stroke:rgba(11,11,11,.1)}
-.t2{fill:#52514e}.tm{fill:#898781}.b{font-weight:600}.h{font-size:13px;font-weight:600}.big{font-size:15px;font-weight:600}
-.grid{stroke:#e1e0d9}.axis{stroke:#c3c2b7}.box{fill:none;stroke:#c3c2b7}
-.c{fill:#2a78d6}.cs{stroke:#2a78d6}.n{fill:#898781}.ns{stroke:#898781}.o{fill:#eb6834}.os{stroke:#eb6834}
-.cell{fill:#e1e0d9}.ring{stroke:#fcfcfb;stroke-width:2}.line{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.arc{fill:none;stroke-width:1.75;stroke-linecap:round}
+text{font-family:"IBM Plex Mono",ui-monospace,"SF Mono","DejaVu Sans Mono",Menlo,monospace;font-size:11px;fill:#302f2b}
+.surface{fill:#fff}.s{font-size:10.5px}.s,.t2{fill:#5f5d57}.tm{fill:#96938b}
+.b,.h,.k{font-weight:500}.h{font-size:11.5px}.k{font-size:12px}.cap{font-size:11.5px;fill:#5f5d57}
+.u{font-size:10px;font-weight:500;letter-spacing:1.2px;fill:#5f5d57}
+.grid{stroke:#e3e1db}.axis{stroke:#96938b}.box{fill:none;stroke:#96938b}
+.c{fill:#2448ff}.cs{stroke:#2448ff}.n{fill:#c0beba}.ns,.gs{stroke:#96938b}.o,.ink{fill:#302f2b}.os,.inks{stroke:#302f2b}
+.cell{fill:#e3e1db}.hs{stroke:#a5a49f;stroke-width:1.2}.dg{fill:#5f5d57}.ring{stroke:#fff;stroke-width:1.5}
+.line,.ln{fill:none;stroke-linejoin:round;stroke-linecap:round}.line{stroke-width:1.5}
+.arc{fill:none;stroke-width:1.4;stroke-linecap:round}
+.halo{paint-order:stroke;stroke:#fff;stroke-width:6px;stroke-linejoin:round}
 @media (prefers-color-scheme:dark){
-text{fill:#f0efec}.surface{fill:#1a1a19;stroke:rgba(255,255,255,.1)}.t2{fill:#c3c2b7}
-.grid{stroke:#2c2c2a}.axis{stroke:#383835}.box{stroke:#52514e}
-.c{fill:#3987e5}.cs{stroke:#3987e5}.o{fill:#d95926}.os{stroke:#d95926}
-.cell{fill:#383835}.ring{stroke:#1a1a19}
+text{fill:#ece9e2}.surface{fill:#0d1117}.s,.t2,.u,.cap{fill:#b5b2aa}.tm{fill:#8a877f}
+.grid{stroke:#2b2a27}.axis,.ns,.gs,.box{stroke:#8a877f}.c{fill:#5b7bff}.cs{stroke:#5b7bff}.n{fill:#55534e}
+.o,.ink{fill:#ece9e2}.os,.inks{stroke:#ece9e2}.cell{fill:#33322e}.hs{stroke:#7a7872}.dg{fill:#b5b2aa}.ring,.halo{stroke:#0d1117}
 }
 </style>
-<rect class="surface" x=".5" y=".5" width="879" height="399" rx="10"/>
-<style>.n2s{stroke:#b5b3a9}.n2{fill:#b5b3a9}@media (prefers-color-scheme:dark){.n2s{stroke:#66655f}.n2{fill:#66655f}}</style>
-<text x="24.0" y="32.0" class="big">What each turn costs as a chat grows</text>
-<text x="24.0" y="51.0" class="t2">A 30-turn chat on Claude Sonnet 5.5 with 25k tokens of retrieved text per turn, users back after 4 minutes at the median.</text>
-<line class="axis" x1="62" x2="666" y1="326.0" y2="326.0"/>
-<text x="53.0" y="330.0" class="tm" text-anchor="end">0</text>
-<line class="grid" x1="62" x2="666" y1="285.7" y2="285.7"/>
-<text x="53.0" y="289.7" class="tm" text-anchor="end">$0.20</text>
-<line class="grid" x1="62" x2="666" y1="245.3" y2="245.3"/>
-<text x="53.0" y="249.3" class="tm" text-anchor="end">$0.40</text>
-<line class="grid" x1="62" x2="666" y1="205.0" y2="205.0"/>
-<text x="53.0" y="209.0" class="tm" text-anchor="end">$0.60</text>
-<line class="grid" x1="62" x2="666" y1="164.7" y2="164.7"/>
-<text x="53.0" y="168.7" class="tm" text-anchor="end">$0.80</text>
-<line class="grid" x1="62" x2="666" y1="124.3" y2="124.3"/>
-<text x="53.0" y="128.3" class="tm" text-anchor="end">$1.00</text>
-<line class="grid" x1="62" x2="666" y1="84.0" y2="84.0"/>
-<text x="53.0" y="88.0" class="tm" text-anchor="end">$1.20</text>
-<text x="62.0" y="346.0" class="tm" text-anchor="middle">1</text>
-<text x="145.3" y="346.0" class="tm" text-anchor="middle">5</text>
-<text x="249.4" y="346.0" class="tm" text-anchor="middle">10</text>
-<text x="353.6" y="346.0" class="tm" text-anchor="middle">15</text>
-<text x="457.7" y="346.0" class="tm" text-anchor="middle">20</text>
-<text x="561.9" y="346.0" class="tm" text-anchor="middle">25</text>
-<text x="666.0" y="346.0" class="tm" text-anchor="middle">30</text>
-<text x="364.0" y="366.0" class="t2" text-anchor="middle">Turn</text>
-<polyline class="line ns" points="62.0,310.7 82.8,304.5 103.7,298.1 124.5,292.8 145.3,287.1 166.1,279.3 187.0,276.2 207.8,263.1 228.6,261.8 249.4,262.7 270.3,243.6 291.1,236.7 311.9,237.6 332.8,207.5 353.6,211.8 374.4,201.1 395.2,223.9 416.1,207.3 436.9,205.1 457.7,185.7 478.6,182.1 499.4,147.2 520.2,169.8 541.0,128.2 561.9,164.0 582.7,153.4 603.5,118.3 624.3,126.7 645.2,109.7 666.0,160.7"/>
-<polyline class="line n2s" points="62.0,310.7 82.8,304.5 103.7,298.1 124.5,292.8 145.3,287.1 166.1,279.3 187.0,276.2 207.8,263.1 228.6,261.2 249.4,269.3 270.3,267.0 291.1,274.2 311.9,278.9 332.8,270.3 353.6,269.9 374.4,260.8 395.2,272.1 416.1,270.8 436.9,271.6 457.7,270.0 478.6,274.8 499.4,264.8 520.2,271.8 541.0,260.1 561.9,267.3 582.7,267.5 603.5,258.5 624.3,268.1 645.2,269.7 666.0,278.5"/>
-<polyline class="line cs" points="62.0,309.9 82.8,306.2 103.7,305.6 124.5,305.1 145.3,303.6 166.1,301.8 187.0,303.0 207.8,302.0 228.6,304.3 249.4,301.8 270.3,301.0 291.1,302.1 311.9,302.1 332.8,300.6 353.6,301.6 374.4,302.3 395.2,302.7 416.1,301.5 436.9,301.4 457.7,301.5 478.6,301.2 499.4,301.2 520.2,301.5 541.0,300.9 561.9,302.4 582.7,302.2 603.5,300.1 624.3,301.6 645.2,303.0 666.0,305.0"/>
-<circle class="n ring" cx="666.0" cy="160.7" r="5"/>
-<text x="680.0" y="158.7" class="t2">Whole history with prompt caching</text>
-<text x="680.0" y="175.7" class="t2">$16.48 for the chat</text>
-<circle class="n2 ring" cx="666.0" cy="278.5" r="5"/>
-<text x="680.0" y="276.5" class="t2">OpenClaw&#x27;s defaults</text>
-<text x="680.0" y="293.5" class="t2">$7.69 for the chat</text>
-<circle class="c ring" cx="666.0" cy="305.0" r="5"/>
-<text x="680.0" y="316.5" class="h">compache</text>
-<text x="680.0" y="333.5" class="h">$3.47 for the chat</text>
-<text x="24.0" y="384.0" class="tm">Mean of 100 modeled chats at list prices. No product or provider is run.</text>
+<defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hs" x1="0" y1="0" x2="0" y2="5"/></pattern><pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="dg" cx="8" cy="8" r=".75"/></pattern></defs>
+<rect class="surface" y="0" width="760" height="337"/>
+<rect fill="url(#dots)" x="62" y="14" width="428" height="218"/>
+<text x="52.0" y="236.0" text-anchor="end">$0.00</text>
+<text x="52.0" y="199.7" text-anchor="end">$0.20</text>
+<text x="52.0" y="163.3" text-anchor="end">$0.40</text>
+<text x="52.0" y="127.0" text-anchor="end">$0.60</text>
+<text x="52.0" y="90.7" text-anchor="end">$0.80</text>
+<text x="52.0" y="54.3" text-anchor="end">$1.00</text>
+<text x="52.0" y="18.0" text-anchor="end">$1.20</text>
+<text x="62.0" y="250.0" text-anchor="middle">1</text>
+<text x="121.0" y="250.0" text-anchor="middle">5</text>
+<text x="194.8" y="250.0" text-anchor="middle">10</text>
+<text x="268.6" y="250.0" text-anchor="middle">15</text>
+<text x="342.4" y="250.0" text-anchor="middle">20</text>
+<text x="416.2" y="250.0" text-anchor="middle">25</text>
+<text x="490.0" y="250.0" text-anchor="middle">30</text>
+<line class="inks" stroke-width="1.5" x1="62" x2="490" y1="232" y2="232"/>
+<text x="12.0" y="123.0" text-anchor="middle" transform="rotate(-90 12.0 123.0)">Cost of a turn</text>
+<text x="490.0" y="268.0" text-anchor="end">Turn</text>
+<polyline class="ln inks" stroke-width="1.4" points="62.0,218.2 76.8,212.6 91.5,206.8 106.3,202.1 121.0,196.9 135.8,190.0 150.6,187.1 165.3,175.4 180.1,174.2 194.8,174.9 209.6,157.7 224.3,151.6 239.1,152.4 253.9,125.3 268.6,129.1 283.4,119.5 298.1,140.0 312.9,125.1 327.7,123.1 342.4,105.6 357.2,102.4 371.9,71.0 386.7,91.3 401.4,53.8 416.2,86.0 431.0,76.5 445.7,44.9 460.5,52.5 475.2,37.2 490.0,83.1"/>
+<polyline class="ln gs" stroke-width="1.4" points="62.0,218.2 76.8,212.6 91.5,206.8 106.3,202.1 121.0,196.9 135.8,190.0 150.6,187.1 165.3,175.4 180.1,173.6 194.8,180.9 209.6,178.8 224.3,185.3 239.1,189.6 253.9,181.8 268.6,181.5 283.4,173.3 298.1,183.5 312.9,182.3 327.7,183.0 342.4,181.5 357.2,185.9 371.9,176.9 386.7,183.2 401.4,172.6 416.2,179.2 431.0,179.3 445.7,171.2 460.5,179.9 475.2,181.3 490.0,189.2"/>
+<polyline class="ln cs" stroke-width="2" points="62.0,217.5 76.8,214.1 91.5,213.6 106.3,213.1 121.0,211.8 135.8,210.2 150.6,211.3 165.3,210.4 180.1,212.4 194.8,210.2 209.6,209.5 224.3,210.5 239.1,210.5 253.9,209.2 268.6,210.0 283.4,210.7 298.1,211.0 312.9,210.0 327.7,209.8 342.4,209.9 357.2,209.7 371.9,209.7 386.7,209.9 401.4,209.4 416.2,210.8 431.0,210.6 445.7,208.7 460.5,210.0 475.2,211.3 490.0,213.1"/>
+<circle class="ink ring" cx="490" cy="83.1" r="4"/>
+<text x="506.0" y="84.1" class="k">Whole history with prompt caching</text>
+<text x="506.0" y="99.1" class="s">$16.48 for the chat</text>
+<circle class="ink ring" cx="490" cy="189.2" r="4"/>
+<text x="506.0" y="190.2" class="k">OpenClaw&#x27;s defaults</text>
+<text x="506.0" y="205.2" class="s">$7.69 for the chat</text>
+<rect class="c" x="485" y="208.1" width="10" height="10" rx="1.5"/>
+<text x="506.0" y="224.2" class="k">compache</text>
+<text x="506.0" y="239.2" class="s">$3.47 for the chat</text>
+<text x="0.0" y="292.0" class="cap">A 30-turn chat on Claude Sonnet 5.5 with 25k tokens of retrieved text per turn,</text>
+<text x="0.0" y="309.0" class="cap">users back after 4 minutes at the median. Mean of 100 modeled chats at list prices.</text>
+<text x="0.0" y="326.0" class="cap">No product or provider is run.</text>
 </svg>

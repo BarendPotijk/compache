@@ -1,0 +1,83 @@
+{
+ "measured": [
+  {
+   "name": "DocChat",
+   "what": "30 document chats with retrieval",
+   "low": 0.43,
+   "high": 0.89,
+   "kept": "Keeps questions and answers, retrieved text for one turn"
+  },
+  {
+   "name": "BEAM",
+   "what": "90 long personal chats, 130k to 1M tokens",
+   "low": 0.57,
+   "high": 0.91,
+   "kept": "Keeps every user message, drops earlier assistant text"
+  },
+  {
+   "name": "LongDS",
+   "what": "68 data-analysis tasks, turn building on turn",
+   "low": 0.0,
+   "high": 0.32,
+   "kept": "Keeps everything in five of six cases, only tunes the pings"
+  }
+ ],
+ "next": [
+  "LongMemEval",
+  "DolphinBench",
+  "Continual Learning Bench"
+ ],
+ "billed": [
+  {
+   "group": "Document chat, Claude Haiku 5.5",
+   "rows": [
+    {
+     "name": "Per 1,000 messages",
+     "without": 2.68,
+     "with": 1.45,
+     "change": -0.46
+    },
+    {
+     "name": "Beside an app already on the 1-hour cache",
+     "without": 1.8,
+     "with": 1.48,
+     "change": -0.18
+    }
+   ]
+  },
+  {
+   "group": "Claude Code, Claude Haiku 5.5",
+   "rows": [
+    {
+     "name": "One task in 13 prompts",
+     "without": 0.33,
+     "with": 0.13,
+     "change": -0.61
+    },
+    {
+     "name": "16 issues in one conversation",
+     "without": 0.98,
+     "with": 0.15,
+     "change": -0.84
+    },
+    {
+     "name": "Sessions of five or six issues",
+     "without": 0.059,
+     "with": 0.05,
+     "change": -0.16
+    }
+   ]
+  },
+  {
+   "group": "Codex, GPT-6 Luna",
+   "rows": [
+    {
+     "name": "One task in 13 prompts",
+     "without": 0.058,
+     "with": 0.063,
+     "change": 0.09
+    }
+   ]
+  }
+ ]
+}

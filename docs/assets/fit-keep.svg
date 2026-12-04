@@ -1,25 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="398" viewBox="0 0 880 398" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="386" viewBox="0 56 880 386" role="img" aria-labelledby="t d">
 <title id="t">Fit 1: what to keep when compacting</title>
 <desc id="d">On the 4 sample chats. Questions: 36 tokens a turn, 1% of the history, kept for 4 turns, needed from turns back: 11 at 1, 1 at 4, 1 at 7. Retrieved text: 3,209 tokens a turn, 95% of the history, kept for 1 turn, needed from turns back: 4 at 1, 1 at 3, 1 at 5, 1 at 8, 1 at 15. Answers: 117 tokens a turn, 4% of the history, kept for 9 turns, needed from turns back: 10 at 1, 1 at 3, 1 at 7, 1 at 9.</desc>
 <style>
-text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:12px;fill:#0b0b0b}
-.surface{fill:#fcfcfb;stroke:rgba(11,11,11,.1)}
-.t2{fill:#52514e}.tm{fill:#898781}.b{font-weight:600}.h{font-size:13px;font-weight:600}.big{font-size:15px;font-weight:600}
-.grid{stroke:#e1e0d9}.axis{stroke:#c3c2b7}.box{fill:none;stroke:#c3c2b7}
-.c{fill:#2a78d6}.cs{stroke:#2a78d6}.n{fill:#898781}.ns{stroke:#898781}.o{fill:#eb6834}.os{stroke:#eb6834}
-.cell{fill:#e1e0d9}.ring{stroke:#fcfcfb;stroke-width:2}.line{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.arc{fill:none;stroke-width:1.75;stroke-linecap:round}
+text{font-family:"IBM Plex Mono",ui-monospace,"SF Mono","DejaVu Sans Mono",Menlo,monospace;font-size:11px;fill:#302f2b}
+.surface{fill:#fff}.s{font-size:10.5px}.s,.t2{fill:#5f5d57}.tm{fill:#96938b}
+.b,.h,.k{font-weight:500}.h{font-size:11.5px}.k{font-size:12px}.cap{font-size:11.5px;fill:#5f5d57}
+.u{font-size:10px;font-weight:500;letter-spacing:1.2px;fill:#5f5d57}
+.grid{stroke:#e3e1db}.axis{stroke:#96938b}.box{fill:none;stroke:#96938b}
+.c{fill:#2448ff}.cs{stroke:#2448ff}.n{fill:#c0beba}.ns,.gs{stroke:#96938b}.o,.ink{fill:#302f2b}.os,.inks{stroke:#302f2b}
+.cell{fill:#e3e1db}.hs{stroke:#a5a49f;stroke-width:1.2}.dg{fill:#5f5d57}.ring{stroke:#fff;stroke-width:1.5}
+.line,.ln{fill:none;stroke-linejoin:round;stroke-linecap:round}.line{stroke-width:1.5}
+.arc{fill:none;stroke-width:1.4;stroke-linecap:round}
+.halo{paint-order:stroke;stroke:#fff;stroke-width:6px;stroke-linejoin:round}
 @media (prefers-color-scheme:dark){
-text{fill:#f0efec}.surface{fill:#1a1a19;stroke:rgba(255,255,255,.1)}.t2{fill:#c3c2b7}
-.grid{stroke:#2c2c2a}.axis{stroke:#383835}.box{stroke:#52514e}
-.c{fill:#3987e5}.cs{stroke:#3987e5}.o{fill:#d95926}.os{stroke:#d95926}
-.cell{fill:#383835}.ring{stroke:#1a1a19}
+text{fill:#ece9e2}.surface{fill:#0d1117}.s,.t2,.u,.cap{fill:#b5b2aa}.tm{fill:#8a877f}
+.grid{stroke:#2b2a27}.axis,.ns,.gs,.box{stroke:#8a877f}.c{fill:#5b7bff}.cs{stroke:#5b7bff}.n{fill:#55534e}
+.o,.ink{fill:#ece9e2}.os,.inks{stroke:#ece9e2}.cell{fill:#33322e}.hs{stroke:#7a7872}.dg{fill:#b5b2aa}.ring,.halo{stroke:#0d1117}
 }
-</style>
-<rect class="surface" x=".5" y=".5" width="879" height="397" rx="10"/>
-<style>.win{fill:#2a78d6;opacity:.13}@media (prefers-color-scheme:dark){.win{fill:#3987e5;opacity:.24}}</style>
-<text x="24.0" y="32.0" class="big">Fit 1 · What to keep when compacting</text>
-<text x="24.0" y="51.0" class="t2">The 4 sample chats that ship with compache: 71 labelled turns, 22 of them needed something from an earlier turn.</text>
+text{font-size:10px}.cap{font-size:11.5px}</style>
+<defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hs" x1="0" y1="0" x2="0" y2="5"/></pattern><pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="dg" cx="8" cy="8" r=".75"/></pattern></defs>
+<rect class="surface" y="56" width="880" height="386"/>
+<style>.win{fill:#2448ff;opacity:.13}@media (prefers-color-scheme:dark){.win{fill:#5b7bff;opacity:.24}}</style>
 <text x="138.0" y="84.0" class="h">What a turn adds</text>
 <text x="398.0" y="84.0" class="h">How far back later turns reached for it</text>
 <line class="axis" x1="138" x2="138" y1="100" y2="292"/>
@@ -34,10 +35,10 @@ text{fill:#f0efec}.surface{fill:#1a1a19;stroke:rgba(255,255,255,.1)}.t2{fill:#c3
 <text x="699.6" y="310.0" class="tm" text-anchor="middle">15</text>
 <text x="554.0" y="330.0" class="t2" text-anchor="middle">Turns back</text>
 <text x="126.0" y="134.0" class="b" text-anchor="end">Questions</text>
-<rect class="n" x="138" y="119" width="2.0" height="22" rx="1.0"/>
+<rect class="n" x="138" y="119" width="2.0" height="22" rx="1"/>
 <text x="149.0" y="127.0" class="t2">36 tokens</text>
 <text x="149.0" y="142.0" class="tm">1% of the history</text>
-<rect class="win" x="398" y="111" width="83.2" height="38" rx="4"/>
+<rect class="win" x="398" y="111" width="83.2" height="38" rx="1"/>
 <text x="734.0" y="134.0" class="h">keep 4 turns</text>
 <circle class="c ring" cx="408.4" cy="130" r="11.8"/>
 <text x="408.4" y="113.2" class="tm" text-anchor="middle">11</text>
@@ -46,10 +47,10 @@ text{fill:#f0efec}.surface{fill:#1a1a19;stroke:rgba(255,255,255,.1)}.t2{fill:#c3
 <circle class="o ring" cx="533.2" cy="130" r="5.8"/>
 <text x="533.2" y="119.2" class="tm" text-anchor="middle">1</text>
 <text x="126.0" y="196.0" class="b" text-anchor="end">Retrieved text</text>
-<rect class="n" x="138" y="181" width="96.0" height="22" rx="3.0"/>
+<rect class="n" x="138" y="181" width="96.0" height="22" rx="1"/>
 <text x="243.0" y="189.0" class="t2">3,209 tokens</text>
 <text x="243.0" y="204.0" class="tm">95% of the history</text>
-<rect class="win" x="398" y="173" width="20.8" height="38" rx="4"/>
+<rect class="win" x="398" y="173" width="20.8" height="38" rx="1"/>
 <text x="734.0" y="196.0" class="h">keep 1 turn</text>
 <circle class="c ring" cx="408.4" cy="192" r="8.4"/>
 <text x="408.4" y="178.6" class="tm" text-anchor="middle">4</text>
@@ -62,10 +63,10 @@ text{fill:#f0efec}.surface{fill:#1a1a19;stroke:rgba(255,255,255,.1)}.t2{fill:#c3
 <circle class="o ring" cx="699.6" cy="192" r="5.8"/>
 <text x="699.6" y="181.2" class="tm" text-anchor="middle">1</text>
 <text x="126.0" y="258.0" class="b" text-anchor="end">Answers</text>
-<rect class="n" x="138" y="243" width="3.5" height="22" rx="1.8"/>
+<rect class="n" x="138" y="243" width="3.5" height="22" rx="1"/>
 <text x="150.5" y="251.0" class="t2">117 tokens</text>
 <text x="150.5" y="266.0" class="tm">4% of the history</text>
-<rect class="win" x="398" y="235" width="187.2" height="38" rx="4"/>
+<rect class="win" x="398" y="235" width="187.2" height="38" rx="1"/>
 <text x="734.0" y="258.0" class="h">keep 9 turns</text>
 <circle class="c ring" cx="408.4" cy="254" r="11.4"/>
 <text x="408.4" y="237.6" class="tm" text-anchor="middle">10</text>
@@ -75,11 +76,13 @@ text{fill:#f0efec}.surface{fill:#1a1a19;stroke:rgba(255,255,255,.1)}.t2{fill:#c3
 <text x="533.2" y="243.2" class="tm" text-anchor="middle">1</text>
 <circle class="c ring" cx="574.8" cy="254" r="5.8"/>
 <text x="574.8" y="243.2" class="tm" text-anchor="middle">1</text>
-<rect class="win" x="24" y="346" width="22" height="12" rx="3"/>
+<rect class="win" x="24" y="346" width="22" height="12" rx="1"/>
 <text x="52.0" y="356.0" class="t2">kept window</text>
 <circle class="c" cx="150" cy="352" r="5"/>
 <text x="161.0" y="356.0" class="t2">inside: still in the request</text>
 <circle class="o" cx="346" cy="352" r="5"/>
 <text x="357.0" y="356.0" class="t2">outside: trimmed, fetched back when needed</text>
 <text x="24.0" y="382.0" class="tm">With these windows 82% of those 22 turns still have it in the request. The rest fetch it back, and that call is in the cost.</text>
+<text x="24.0" y="414.0" class="cap">Fit 1, what to keep when compacting. The 4 sample chats that ship with compache: 71 labelled turns, 22</text>
+<text x="24.0" y="431.0" class="cap">of them needed something from an earlier turn.</text>
 </svg>
