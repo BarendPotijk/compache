@@ -68,6 +68,8 @@ def _threads(source, model=None):
     Without `model` the threads are priced as the model most of them record.
     """
     rows = _rows(source)
+    if not rows:
+        raise ContractError("no threads: expected at least one conversation")
     found = recorded(rows)
     if model is None:
         model = found["model"]
@@ -784,7 +786,8 @@ class Session:
 
     def follows(self, other: Session) -> None:
         """Take over how warm the cache is from a conversation that went on from the same start."""
-        self._engine.follows(other._engine)
+        if self.policy.agentic:
+            self._engine.follows(other._engine)
 
     def _request(self, run, parts):
         return Request(
@@ -951,15 +954,17 @@ class Session:
 
     def thought(self, place, tokens: int) -> None:
         """Say that a message of the conversation holds reasoning of about that size."""
-        self._engine.thought(place, tokens)
+        if self.policy.agentic:
+            self._engine.thought(place, tokens)
 
     def carries(self, places) -> None:
         """Say which messages of the request still hold reasoning."""
-        self._engine.carries(places)
+        if self.policy.agentic:
+            self._engine.carries(places)
 
     def without(self, places) -> list:
         """Those of the messages with reasoning that go out without it."""
-        return self._engine.without(places)
+        return self._engine.without(places) if self.policy.agentic else []
 
     def binds(self, does: bool) -> None:
         """Say whether the model takes its reasoning back only behind what stood ahead of it when it was made."""
@@ -993,6 +998,12 @@ class Session:
 
     def elsewhere(self, turn: Turn, answer: str) -> None:
         """Record the answer to a turn that another model gave. Only an agent's session takes it."""
+        if not self.policy.agentic:
+            raise ContractError(
+                "only a policy that decides call by call takes an answer given elsewhere"
+            )
+        if self._pending is None or self._pending[0] is not turn.plan.request:
+            raise ContractError("no prepared turn to answer")
         request, parts = self._pending
         named, run = f"{request.run_id}:output", request.run_index
         source = Source(named, "output", run, answer)

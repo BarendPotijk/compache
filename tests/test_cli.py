@@ -232,6 +232,14 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("compache pull otel spans.jsonl", err)
 
+    def test_an_empty_file_is_an_error_and_no_traceback(self):
+        (self.base / "empty.jsonl").write_text("")
+        status, out, err = run(
+            "fit", self.base / "empty.jsonl", "--model", "gpt-6-luna"
+        )
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("no threads", err)
+
     def test_an_unknown_model_is_an_error_not_a_guess(self):
         status, _, err = run(
             "fit", self.base / "threads.jsonl", "--model", "no-such-model"

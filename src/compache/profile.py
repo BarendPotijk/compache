@@ -604,6 +604,8 @@ def profile(
     if labels is None and is_record(threads):
         labels = load_record(threads)[1]
     rows = _rows(threads)
+    if not rows:
+        raise ContractError("no threads: expected at least one conversation")
     found = recorded(rows)
     if model is None:
         model = found["model"]
