@@ -1380,32 +1380,46 @@ def workflow():
 
 
 def measured(data):
-    """One row per benchmark: the range of the modeled saving, and what the fit chose to keep."""
+    """Two bars per benchmark: the saving in the setting where compache saved least, and where it saved most."""
     rows = data["measured"]
-    x0, x1, top, pitch = 320, 560, 44, 60
-    foot = top + len(rows) * pitch
+    left, right, top, base = 58, 760, 44, 236
+    body = key([("n", "Smallest saving"), ("c", "Largest saving")])
 
-    def x(share):
-        return x0 + share * (x1 - x0)
+    def y(share):
+        return base - share * (base - top)
 
-    body = [text(x0, 14, "SHARE OF THE BILL SAVED", "u")]
-    for tick in (0, 0.5, 1):
-        body += [
-            f'<line class="grid" x1="{x(tick)}" x2="{x(tick)}" y1="26" y2="{foot - 14}"/>',
-            text(x(tick), foot + 2, f"{tick:.0%}", "", "middle"),
-        ]
+    for tick in (0, 0.25, 0.5, 0.75, 1):
+        if tick:
+            body.append(
+                f'<line class="grid" x1="{left}" x2="{right}" y1="{y(tick):.1f}" y2="{y(tick):.1f}"/>'
+            )
+        body.append(text(left - 10, y(tick) + 4, f"{tick:.0%}", "", "end"))
+    body += [
+        upright(12, (top + base) / 2, "Share of the bill saved"),
+        f'<line class="inks" stroke-width="1.5" x1="{left}" x2="{right}" y1="{base}" y2="{base}"/>',
+    ]
+    wide = (right - left) / len(rows)
     for i, row in enumerate(rows):
-        y = top + i * pitch
-        body += [
-            text(0, y, row["name"], "k"),
-            text(0, y + 16, row["what"], "s"),
-            square(x(row["low"]), y - 11, x(row["high"]) - x(row["low"]), 13, "c"),
-            text(x1 + 18, y, f"{row['low']:.0%} to {row['high']:.0%} less", "k"),
-            text(x0, y + 20, row["kept"], "s halo"),
-        ]
+        middle = left + (i + 0.5) * wide
+        for k, (kind, share) in enumerate((("n", row["low"]), ("c", row["high"]))):
+            x = middle - 44 + k * 50
+            body += [
+                square(x, y(share), 38, base - y(share), kind),
+                text(
+                    x + 19,
+                    y(share) - 7,
+                    f"{share:.0%}",
+                    "k" if kind == "c" else "",
+                    "middle",
+                ),
+            ]
+        body.append(text(middle, base + 22, row["name"], "k", "middle"))
+        # What the benchmark is, under its name, on as many lines as its third of the figure needs.
+        for j, line in enumerate(textwrap.wrap(row["what"], int(wide / 7))):
+            body.append(text(middle, base + 39 + 15 * j, line, "s", "middle"))
     return plot(
         760,
-        foot + 6,
+        base + 60,
         "What compache was measured on",
         ". ".join(
             f"{r['name']}, {r['what']}: {r['low']:.0%} to {r['high']:.0%} less. {r['kept']}"
@@ -1413,55 +1427,61 @@ def measured(data):
         )
         + ".",
         wrap(
-            "Modeled saving against sending the whole history, on conversations the fit had not seen. A bar runs "
-            "from the smallest saving to the largest across the settings priced for each benchmark."
+            "Modeled saving against sending the whole history, on conversations the fit had not seen. Each benchmark "
+            "was priced under several settings, such as how soon users return. The two bars are the setting where "
+            "compache saved least and the one where it saved most."
         ),
         body,
     )
 
 
 def billed(data):
-    """One row per live workload: the hatched bar is the bill without compache, the blue one the bill with."""
+    """One bar per live workload: the share of the bill compache saved, or left of the line, the share it added."""
     groups = data["billed"]
-    x0, full = 310, 220
-    # The longest bar is `full` wide: the bill without compache, or the largest bill with it if one went up.
-    whole = full / max(1, *(1 + r["change"] for g in groups for r in g["rows"]))
-    body, y, said = (
-        key([("hatch", "Bill without compache"), ("c", "Bill with compache")]),
-        44,
-        [],
-    )
+    rows = [row for group in groups for row in group["rows"]]
+    whole = 240  # the length of a bar that saves the whole bill
+    # The line the bars start from, with room on its left for the largest bill that went up.
+    x0 = 312 + whole * max(0, *(row["change"] for row in rows))
+    marks, y, said = [], 50, []
     for group in groups:
-        body.append(text(0, y, group["group"], "k"))
+        marks.append(text(0, y, group["group"], "k"))
         y += 24
         for row in group["rows"]:
-            change = (
-                f"{abs(row['change']):.0%} {'less' if row['change'] < 0 else 'more'}"
-            )
+            less, long = row["change"] <= 0, whole * abs(row["change"])
+            change = f"{abs(row['change']):.0%} {'less' if less else 'more'}"
             bills = f"{money(row['without'])} to {money(row['with'])}"
-            body += [
+            marks += [
                 text(14, y, row["name"]),
-                square(x0, y - 10, whole, 12, "hatch"),
-                square(x0, y - 10, whole * (1 + row["change"]), 12, "c"),
-                text(x0 + full + 14, y, change, "k"),
-                text(x0 + full + 86, y, bills, "s"),
+                square(
+                    x0 if less else x0 - long, y - 11, long, 14, "c" if less else "n"
+                ),
+                text(x0 + (long if less else 0) + 10, y, change, "k halo"),
+                text(760, y, bills, "s", "end"),
             ]
-            if row["change"] > 0:
-                # Where the hatched bar ends under the blue one.
-                body.append(
-                    f'<line class="ring" x1="{x0 + whole:.1f}" x2="{x0 + whole:.1f}" y1="{y - 10}" y2="{y + 2}"/>'
-                )
             said.append(f"{group['group']}, {row['name']}: {bills}, {change}")
             y += 24
         y += 8
+    foot = y - 20
+    body = key([("c", "Share of the bill saved"), ("n", "Bill went up")])
+    body.append(text(760, 13.5, "Bill without, to bill with", "s", "end"))
+    for share in (0.5, 1):
+        at = x0 + share * whole
+        body += [
+            f'<line class="grid" x1="{at:.1f}" x2="{at:.1f}" y1="30" y2="{foot}"/>',
+            text(at, foot + 16, f"{share:.0%}", "", "middle"),
+        ]
+    body += marks + [
+        f'<line class="inks" stroke-width="1.5" x1="{x0:.1f}" x2="{x0:.1f}" y1="30" y2="{foot}"/>',
+        text(x0, foot + 16, "0%", "", "middle"),
+    ]
     return plot(
         760,
-        y - 14,
-        "Billed by the provider: how much of the bill is left",
+        foot + 22,
+        "Billed by the provider: how much of the bill compache saved",
         "; ".join(said) + ".",
         wrap(
-            "Live runs, billed by the provider. A blue bar that passes the notch where its hatched one ends is "
-            "a bill that went up."
+            "Live runs, billed by the provider. A bar is the difference between the bill without compache and the "
+            "bill with it, as a share of the bill without."
         ),
         body,
     )
