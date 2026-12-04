@@ -3525,8 +3525,12 @@ class Live:
         )
 
     def tick(self, now: float | None = None) -> int:
-        """Send the keep-warm pings that are due. Returns how many went out."""
-        now = self.clock() if now is None else now
+        """Send the keep-warm pings that are due. Returns how many went out.
+
+        They go out one after another, and each is decided by the time at which it goes
+        out: one that waited for the others until its cache had expired is not sent, since
+        it would pay to write the cache again. `now` stands for the clock, for all of them.
+        """
         with self._lock:
             candidates = [c for c in self._warm.values() if self._may_ping(c)]
         sent = 0
@@ -3534,7 +3538,7 @@ class Live:
             if not conversation.lock.acquire(blocking=False):
                 continue
             try:
-                sent += self._ping(conversation, now)
+                sent += self._ping(conversation, self.clock() if now is None else now)
             except Exception:
                 logger.warning("compache: a keep-warm ping failed", exc_info=True)
                 conversation.pings_off = True

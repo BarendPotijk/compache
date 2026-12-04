@@ -2235,6 +2235,34 @@ class LifetimeTests(unittest.TestCase):
         # The first call of a turn reads what the ping before it left.
         self.assertGreater(app.seen[-2]["usage"]["cache_read_input_tokens"], 300)
 
+    def test_a_ping_that_waited_for_others_is_judged_by_when_it_goes_out(self):
+        live = self.live()
+        live.policy = self.fit(4200)
+        answer = self.model.send
+
+        def slow(path):
+            send = answer(path)
+
+            def taking_its_time(body):
+                if body.get("max_tokens") == 1:
+                    # The provider takes a minute and a half over a ping.
+                    self.clock.at += 90
+                return send(body)
+
+            return taking_its_time
+
+        self.model.send = slow
+        for k in range(3):
+            app = ClaudeApp(live, self.model, thread=f"waiting-{k}")
+            app.turn("Question 1?", passage(k + 1))
+        # All three fall due at once, 45 seconds before the hour is over.
+        self.clock.at = live.next_ping_at()
+        # The first is in time. By then the others' caches have expired: a ping would
+        # write them again at the price of a write, and keeps nothing warm.
+        self.assertEqual(live.tick(), 1)
+        self.assertEqual(live.stats["pings"], 1)
+        self.assertIsNone(live.next_ping_at())
+
     def test_without_a_policy_nothing_asks_for_anything(self):
         clock = Clock(1_820_000_000.0)
         model = FakeModel(claude_looping, clock=clock)
