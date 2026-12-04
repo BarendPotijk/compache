@@ -8,6 +8,15 @@ Start with one completed conversation. Identify the integration that forwarded i
 - **Proxy.** Request `http://127.0.0.1:8787/compache/health` and check the call counter before and after a normal model request. A health response confirms the process is reachable. A rising call count confirms application traffic passed through it. For another port, change the URL. [Proxy configuration](integrations.md#the-proxy)
 - **Recording.** Supply `record="compache-record"` or `--record compache-record` when starting the integration. Inspect that directory in the process's working directory. A policy file alone enables application of the policy. Finish the turn and consume the response if streaming before inspecting the record.
 
+## Requests go out unchanged
+
+Compare `passed_through` and `errors` with `calls` on the wrapped client, or in `/compache/stats` on the proxy. A request that passes through is forwarded as the application wrote it, so the application keeps working and saves nothing on that call.
+
+- **`passed_through` rises and `errors` stays at zero.** Those requests are left alone by design: not a model call, nothing to answer, signed over the body, or a conversation the provider keeps (`previous_response_id`, Anthropic's message threads). Send the full history on each turn to have a policy applied.
+- **`errors` rises.** Compache could not read a request or failed on it. The logger `compache.live` has a warning with the traceback for the first error of each kind, and a debug line for every later one. Please report it with that traceback.
+
+To find such a failure before production, set `COMPACHE_STRICT=1` in tests and staging. The error is then raised to the caller instead of letting the request pass. Leave it unset in production.
+
 ## The fitter keeps the entire chat history
 
 Check the training summary for labeled turns and historical requirements. Sizes and timing let a chat fit compare caching policies. To learn which questions, answers and tool results may be archived, it needs labels. An unknown label and a turn explicitly labeled independent have different meanings. [Label historical dependencies](fitting.md#label-historical-dependencies)
