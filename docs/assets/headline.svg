@@ -4,7 +4,7 @@
 <style>
 text{font-family:"IBM Plex Mono",ui-monospace,"SF Mono","DejaVu Sans Mono",Menlo,monospace;font-size:11px;fill:#302f2b}
 .surface{fill:#fff}.s{font-size:10.5px}.s,.t2{fill:#5f5d57}.tm{fill:#96938b}
-.b,.h,.k{font-weight:500}.h{font-size:11.5px}.k{font-size:12px}.cap{font-size:11.5px;fill:#5f5d57}
+.h,.k{font-weight:500}.b{font-weight:600}.h{font-size:11.5px}.k{font-size:12px}.cap{font-size:11.5px;fill:#5f5d57}
 .u{font-size:10px;font-weight:500;letter-spacing:1.2px;fill:#5f5d57}
 .grid{stroke:#e3e1db}.axis{stroke:#96938b}.box{fill:none;stroke:#96938b}
 .c{fill:#2448ff}.cs{stroke:#2448ff}.n{fill:#c0beba}.ns,.gs{stroke:#96938b}.o,.ink{fill:#302f2b}.os,.inks{stroke:#302f2b}
@@ -18,7 +18,7 @@ text{fill:#ece9e2}.surface{fill:#0d1117}.s,.t2,.u,.cap{fill:#b5b2aa}.tm{fill:#8a
 .o,.ink{fill:#ece9e2}.os,.inks{stroke:#ece9e2}.cell{fill:#33322e}.hs{stroke:#7a7872}.dg{fill:#b5b2aa}.ring,.halo{stroke:#0d1117}
 }
 </style>
-<defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hs" x1="0" y1="0" x2="0" y2="5"/></pattern><pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="dg" cx="8" cy="8" r=".75"/></pattern></defs>
+<defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hs" x1="0" y1="0" x2="0" y2="5"/></pattern></defs>
 <rect class="surface" y="0" width="760" height="339"/>
 <rect fill="url(#hatch)" class="gs" x="1.0" y="4.0" width="11.0" height="11.0" rx="1"/>
 <text x="19.0" y="13.5">Without</text>
@@ -38,7 +38,7 @@ text{fill:#ece9e2}.surface{fill:#0d1117}.s,.t2,.u,.cap{fill:#b5b2aa}.tm{fill:#8a
 <rect class="c" x="209.0" y="142.4" width="38.0" height="89.6" rx="1"/>
 <text x="228.0" y="135.4" text-anchor="middle">$1.45</text>
 <text x="203.0" y="254.0" class="k" text-anchor="middle">Chatbot</text>
-<text x="203.0" y="271.0" class="s" text-anchor="middle">46% less</text>
+<text x="203.0" y="271.0" class="k c" text-anchor="middle">46% less</text>
 <text x="448.0" y="236.0" text-anchor="end">$0</text>
 <line class="grid" x1="458" x2="708" y1="185.5" y2="185.5"/>
 <text x="448.0" y="189.5" text-anchor="end">$0.1</text>
@@ -55,7 +55,7 @@ text{fill:#ece9e2}.surface{fill:#0d1117}.s,.t2,.u,.cap{fill:#b5b2aa}.tm{fill:#8a
 <rect class="c" x="589.0" y="172.5" width="38.0" height="59.5" rx="1"/>
 <text x="608.0" y="165.5" text-anchor="middle">$0.13</text>
 <text x="583.0" y="254.0" class="k" text-anchor="middle">Coding agent</text>
-<text x="583.0" y="271.0" class="s" text-anchor="middle">61% less</text>
+<text x="583.0" y="271.0" class="k c" text-anchor="middle">61% less</text>
 <text x="0.0" y="294.0" class="cap">Billed by the provider on Claude Haiku 5.5.</text>
 <text x="0.0" y="311.0" class="cap">Chatbot, 1,000 messages to a document chat: 125 answers right without, 135 with, of 208.</text>
 <text x="0.0" y="328.0" class="cap">Coding agent, a 13-prompt task in Claude Code: 14 of 14 tests passed without, 14 of 14 with.</text>

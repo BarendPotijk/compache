@@ -247,16 +247,19 @@ class ReadmeNumbers(unittest.TestCase):
 
     def test_the_result_figures_say_what_the_tables_say(self):
         results = data("results.json")
-        # The ranges are those of the benchmarks' own page, and the front page's description repeats them.
-        page = (ROOT / "benchmarks" / "README.md").read_text("utf-8").splitlines()
-        for row in results["measured"]:
-            saving = f"{percent(row['low'])} to {percent(row['high'])}"
-            line = next(
-                line
-                for line in page
-                if line.startswith((f"| [{row['name']}]", f"| {row['name']} |"))
-            )
-            self.assertTrue(line.endswith(f"| {saving} |"), line)
+        # One bar for each row of the benchmarks' own table, with that row's range. A number in a
+        # bar's description is a number of that row.
+        page = (ROOT / "benchmarks" / "README.md").read_text("utf-8")
+        table = [
+            [cell.strip() for cell in line.strip("|").split("|")]
+            for line in page.splitlines()
+            if line.startswith("| ") and line.endswith("% |")
+        ]
+        self.assertEqual(len(results["measured"]), len(table))
+        for row, (name, what, _, saving) in zip(results["measured"], table):
+            self.assertIn(row["name"], name)
+            self.assertEqual(saving, f"{row['low']:.0%} to {row['high']:.0%}")
+            self.shows(what, *re.findall(r"\d[\d,]*[kKM]?", row["what"]))
             self.assertRegex(
                 section("### Three benchmarks"),
                 rf"{row['name']}, [^:.]+: {saving} less",
@@ -268,22 +271,40 @@ class ReadmeNumbers(unittest.TestCase):
             for line in billed.splitlines()
             if line.startswith("| ") and "$" in line
         ]
-        bars = [row for group in results["billed"] for row in group["rows"]]
+        bars = [(g["group"], row) for g in results["billed"] for row in g["rows"]]
         self.assertEqual(len(bars), len(table))
-        for bar, (_, without, with_, change) in zip(bars, table):
-            places = "0.001" if bar["without"] < 0.1 else "0.01"
+        for (group, bar), (workload, without, with_, change) in zip(bars, table):
+            # A bar is named as its row is: the tool before the comma, what was run after it, and
+            # the model in the row or in the section's "unless noted".
+            tool, model = group.split(", ")
+            ran = bar["name"][0].lower() + bar["name"][1:]
+            self.assertTrue(
+                workload.startswith(tool) and workload.endswith(f", {ran}"), workload
+            )
+            noted = re.search(r" on ([^,]+),", workload)
+            usual = re.search(r"Live on (.+?) unless noted", billed)
+            self.assertEqual(model, (noted or usual).group(1))
+            cent = "0.001" if bar["without"] < 0.1 else "0.01"
             self.assertEqual(
                 (without, with_),
-                (dollars(bar["without"], places), dollars(bar["with"], places)),
+                (dollars(bar["without"], cent), dollars(bar["with"], cent)),
             )
             way = "less" if bar["change"] < 0 else "more"
-            self.assertEqual(change.lstrip("≈"), f"{percent(abs(bar['change']))} {way}")
-            # The change is the one the two bills give, as far as their rounding tells.
-            self.assertAlmostEqual(
-                bar["with"] / bar["without"] - 1, bar["change"], delta=0.01
+            said = f"{abs(bar['change']):.0%} {way}"
+            self.assertEqual(change.lstrip("≈"), said)
+            self.assertIn(said, billed.split("<details>")[0])
+            # The change is one the two bills can give, each being rounded to its last digit.
+            half = Decimal(cent) / 2
+            paid, was = Decimal(str(bar["with"])), Decimal(str(bar["without"]))
+            low, high = (
+                (paid - half) / (was + half) - 1,
+                (paid + half) / (was - half) - 1,
             )
-            self.assertIn(
-                f"{percent(abs(bar['change']))} {way}", billed.split("<details>")[0]
+            self.assertTrue(
+                low - Decimal("0.005")
+                <= Decimal(str(bar["change"]))
+                <= high + Decimal("0.005"),
+                bar,
             )
 
 

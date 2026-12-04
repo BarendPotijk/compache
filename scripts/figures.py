@@ -88,7 +88,7 @@ def away(seconds):
 PLOT = """
 text{font-family:"IBM Plex Mono",ui-monospace,"SF Mono","DejaVu Sans Mono",Menlo,monospace;font-size:11px;fill:#302f2b}
 .surface{fill:#fff}.s{font-size:10.5px}.s,.t2{fill:#5f5d57}.tm{fill:#96938b}
-.b,.h,.k{font-weight:500}.h{font-size:11.5px}.k{font-size:12px}.cap{font-size:11.5px;fill:#5f5d57}
+.h,.k{font-weight:500}.b{font-weight:600}.h{font-size:11.5px}.k{font-size:12px}.cap{font-size:11.5px;fill:#5f5d57}
 .u{font-size:10px;font-weight:500;letter-spacing:1.2px;fill:#5f5d57}
 .grid{stroke:#e3e1db}.axis{stroke:#96938b}.box{fill:none;stroke:#96938b}
 .c{fill:#2448ff}.cs{stroke:#2448ff}.n{fill:#c0beba}.ns,.gs{stroke:#96938b}.o,.ink{fill:#302f2b}.os,.inks{stroke:#302f2b}
@@ -123,9 +123,7 @@ def plot(width, height, title, description, caption, body, top=0, size=None, mar
         f'<title id="t">{escape(title)}</title>\n<desc id="d">{escape(description)}</desc>\n'
         f"<style>{PLOT}{smaller}</style>\n"
         '<defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
-        '<line class="hs" x1="0" y1="0" x2="0" y2="5"/></pattern>'
-        '<pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">'
-        '<circle class="dg" cx="8" cy="8" r=".75"/></pattern></defs>\n'
+        '<line class="hs" x1="0" y1="0" x2="0" y2="5"/></pattern></defs>\n'
         f'<rect class="surface" y="{top}" width="{width}" height="{tall}"/>\n'
         + "\n".join(body + lines)
         + "\n</svg>\n"
@@ -159,6 +157,16 @@ def wrap(sentence):
 
 def money(value):
     return f"${value:,.3f}" if value < 0.1 else f"${value:,.2f}"
+
+
+def stride(most, steps):
+    """The distance between ticks: the smallest of 1, 2 or 5 times a power of ten that passes `most` in `steps` strides."""
+    if most <= 0:
+        return 1.0
+    power = Decimal(10) ** Decimal(most / steps).adjusted()
+    return float(
+        next(power * m for m in (1, 2, 5, 10) if most <= steps * float(power * m))
+    )
 
 
 # -- the headline -----------------------------------------------------------
@@ -214,10 +222,9 @@ def headline(data):
         was, now = (
             f"${v.quantize(Decimal('0.01'), ROUND_HALF_UP)}" for v in (before, after)
         )
-        step = next(
-            s for s in (0.05, 0.1, 0.2, 0.25, 0.5, 1.0) if float(before) / s <= 4
-        )
-        ticks = [round(step * j, 2) for j in range(int(-(-float(before) // step)) + 1)]
+        step = stride(float(before), 4)
+        places = max(0, -Decimal(str(step)).adjusted())
+        ticks = [step * j for j in range(int(-(-float(before) // step)) + 1)]
         per = (base - top) / ticks[-1]
         for tick in ticks:
             at = base - tick * per
@@ -225,7 +232,11 @@ def headline(data):
                 body.append(
                     f'<line class="grid" x1="{x0}" x2="{x0 + wide}" y1="{at:.1f}" y2="{at:.1f}"/>'
                 )
-            body.append(text(x0 - 10, at + 4, f"${tick:g}", "", "end"))
+            body.append(
+                text(
+                    x0 - 10, at + 4, f"${tick:.{places}f}" if tick else "$0", "", "end"
+                )
+            )
         body += [
             upright(x0 - 52, (top + base) / 2, units[i]),
             f'<line class="inks" stroke-width="1.5" x1="{x0}" x2="{x0 + wide}" y1="{base}" y2="{base}"/>',
@@ -244,7 +255,7 @@ def headline(data):
                 x0 + wide / 2,
                 base + 39,
                 f"{1 - after / before:.0%} less",
-                "s",
+                "k c",
                 "middle",
             ),
         ]
@@ -268,8 +279,10 @@ def growth(data):
     sides, turns = data["sides"], data["turns"]
     width, left, right, top, base = 760, 62, 490, 14, 232
     highest = max(max(side["per_turn"]) for side in sides)
-    step = next(s for s in (0.1, 0.2, 0.25, 0.5, 1.0) if highest / s <= 5.5)
+    step = stride(highest, 5.5)
     ceiling = step * -(-highest // step)
+    # One dot per turn and per half tick, so that every tick of either axis lies on a dot.
+    dx, dy = (right - left) / (turns - 1), (base - top) / round(ceiling / step) / 2
 
     def x(turn):
         return left + (turn - 1) / (turns - 1) * (right - left)
@@ -279,7 +292,9 @@ def growth(data):
 
     first, last = sides[0]["per_turn"][0], sides[0]["per_turn"][-1]
     body = [
-        f'<rect fill="url(#dots)" x="{left}" y="{top}" width="{right - left}" height="{base - top}"/>'
+        f'<pattern id="grid" x="{left - dx / 2:.2f}" y="{top - dy / 2:.2f}" width="{dx:.2f}" height="{dy:.2f}" '
+        f'patternUnits="userSpaceOnUse"><circle class="dg" cx="{dx / 2:.2f}" cy="{dy / 2:.2f}" r=".75"/></pattern>',
+        f'<rect fill="url(#grid)" x="{left - 2}" y="{top - 2}" width="{right - left + 4}" height="{base - top + 4}"/>',
     ]
     for j in range(round(ceiling / step) + 1):
         body.append(text(left - 10, y(j * step) + 4, f"${j * step:.2f}", "", "end"))
@@ -310,7 +325,7 @@ def growth(data):
         body.append(
             f'<rect class="c" x="{right - 5}" y="{end - 5:.1f}" width="10" height="10" rx="1.5"/>'
             if ours
-            else f'<circle class="ink ring" cx="{right}" cy="{end:.1f}" r="4"/>'
+            else f'<circle class="{"ink" if side["id"] == "everything" else "tm"} ring" cx="{right}" cy="{end:.1f}" r="4"/>'
         )
         place = max(end + 1, free + 34)
         free = place
@@ -325,11 +340,11 @@ def growth(data):
         "What each turn costs as a chat grows",
         f"Modeled cost of each turn of a {turns}-turn chat on {data['model']}. With the whole history and prompt caching "
         f"a turn goes from ${first:.2f} to ${last:.2f}. " + ". ".join(said) + ".",
-        [
-            f"A {turns}-turn chat on {data['model']} with {data['retrieved_tokens'] / 1000:.0f}k tokens of retrieved text per turn,",
-            f"users back after {data['away_minutes']:g} minutes at the median. Mean of {data['chats']} modeled chats at list prices.",
-            "No product or provider is run.",
-        ],
+        wrap(
+            f"A {turns}-turn chat on {data['model']} with {data['retrieved_tokens'] / 1000:.0f}k tokens of retrieved text per turn, "
+            f"users back after {data['away_minutes']:g} minutes at the median. Mean of {data['chats']} modeled chats at list prices. "
+            "No product or provider is run."
+        ),
         body,
     )
 
@@ -411,22 +426,17 @@ def keep(data):
         text(161, foot, "inside: still in the request", "t2"),
         f'<circle class="o" cx="346" cy="{foot - 4}" r="5"/>',
         text(357, foot, "outside: trimmed, fetched back when needed", "t2"),
-        text(
-            24,
-            height - 16,
-            f"With these windows {data['in_view']:.0%} of those {data['turns_needing_history']} turns still have it "
-            "in the request. The rest fetch it back, and that call is in the cost.",
-            "tm",
-        ),
     ]
     return plot(
         width,
-        height,
+        height - 28,
         "Fit 1: what to keep when compacting",
         f"On the {data['threads']} sample chats. " + ". ".join(said) + ".",
         wrap(
             f"Fit 1, what to keep when compacting. The {data['threads']} sample chats that ship with compache: "
-            f"{data['turns']} labelled turns, {data['turns_needing_history']} of them needed something from an earlier turn."
+            f"{data['turns']} labelled turns, {data['turns_needing_history']} of them needed something from an earlier turn. "
+            f"With these windows {data['in_view']:.0%} of those {data['turns_needing_history']} turns still have it in the request. "
+            "The rest fetch it back, and that call is in the cost."
         ),
         body,
         top=56,
@@ -1392,13 +1402,9 @@ def measured(data):
             text(x1 + 18, y, f"{row['low']:.0%} to {row['high']:.0%} less", "k"),
             text(x0, y + 20, row["kept"], "s halo"),
         ]
-    upcoming = data["next"]
-    body.append(
-        text(0, foot + 24, f"Next: {', '.join(upcoming[:-1])} and {upcoming[-1]}.", "s")
-    )
     return plot(
         760,
-        foot + 30,
+        foot + 6,
         "What compache was measured on",
         ". ".join(
             f"{r['name']}, {r['what']}: {r['low']:.0%} to {r['high']:.0%} less. {r['kept']}"
@@ -1407,7 +1413,7 @@ def measured(data):
         + ".",
         wrap(
             "Modeled saving against sending the whole history, on conversations the fit had not seen. A bar runs "
-            "from the smallest to the largest across median pauses of 30 seconds, 4 minutes and 30 minutes."
+            "from the smallest saving to the largest across the settings priced on each benchmark's page."
         ),
         body,
     )
@@ -1416,7 +1422,10 @@ def measured(data):
 def billed(data):
     """One row per live workload: the hatched bar is the bill without compache, the blue one the bill with."""
     groups = data["billed"]
-    x0, full = 300, 230
+    x0, full = 310, 220
+    edge = x0 + full * max(
+        1, *(1 + row["change"] for group in groups for row in group["rows"])
+    )
     body, y, said = (
         key([("hatch", "Bill without compache"), ("c", "Bill with compache")]),
         44,
@@ -1434,8 +1443,8 @@ def billed(data):
                 text(14, y, row["name"]),
                 square(x0, y - 10, full, 12, "hatch"),
                 square(x0, y - 10, full * (1 + row["change"]), 12, "c"),
-                text(x0 + full + 34, y, change, "k"),
-                text(x0 + full + 106, y, bills, "s"),
+                text(edge + 14, y, change, "k"),
+                text(edge + 86, y, bills, "s"),
             ]
             said.append(f"{group['group']}, {row['name']}: {bills}, {change}")
             y += 24

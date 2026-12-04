@@ -4,7 +4,7 @@
 <style>
 text{font-family:"IBM Plex Mono",ui-monospace,"SF Mono","DejaVu Sans Mono",Menlo,monospace;font-size:11px;fill:#302f2b}
 .surface{fill:#fff}.s{font-size:10.5px}.s,.t2{fill:#5f5d57}.tm{fill:#96938b}
-.b,.h,.k{font-weight:500}.h{font-size:11.5px}.k{font-size:12px}.cap{font-size:11.5px;fill:#5f5d57}
+.h,.k{font-weight:500}.b{font-weight:600}.h{font-size:11.5px}.k{font-size:12px}.cap{font-size:11.5px;fill:#5f5d57}
 .u{font-size:10px;font-weight:500;letter-spacing:1.2px;fill:#5f5d57}
 .grid{stroke:#e3e1db}.axis{stroke:#96938b}.box{fill:none;stroke:#96938b}
 .c{fill:#2448ff}.cs{stroke:#2448ff}.n{fill:#c0beba}.ns,.gs{stroke:#96938b}.o,.ink{fill:#302f2b}.os,.inks{stroke:#302f2b}
@@ -18,7 +18,7 @@ text{fill:#ece9e2}.surface{fill:#0d1117}.s,.t2,.u,.cap{fill:#b5b2aa}.tm{fill:#8a
 .o,.ink{fill:#ece9e2}.os,.inks{stroke:#ece9e2}.cell{fill:#33322e}.hs{stroke:#7a7872}.dg{fill:#b5b2aa}.ring,.halo{stroke:#0d1117}
 }
 text{font-size:10px}.cap{font-size:11.5px}</style>
-<defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hs" x1="0" y1="0" x2="0" y2="5"/></pattern><pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="dg" cx="8" cy="8" r=".75"/></pattern></defs>
+<defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hs" x1="0" y1="0" x2="0" y2="5"/></pattern></defs>
 <rect class="surface" y="56" width="880" height="505"/>
 <style>.cut{fill:#302f2b;opacity:.06}@media (prefers-color-scheme:dark){.cut{fill:#ece9e2;opacity:.1}}</style>
 <rect class="n" x="24" y="66" width="10" height="10" rx="1"/>
