@@ -161,8 +161,6 @@ def money(value):
 
 def stride(most, steps):
     """The distance between ticks: the smallest of 1, 2 or 5 times a power of ten that passes `most` in `steps` strides."""
-    if most <= 0:
-        return 1.0
     power = Decimal(10) ** Decimal(most / steps).adjusted()
     return float(
         next(power * m for m in (1, 2, 5, 10) if most <= steps * float(power * m))
@@ -296,8 +294,11 @@ def growth(data):
         f'patternUnits="userSpaceOnUse"><circle class="dg" cx="{dx / 2:.2f}" cy="{dy / 2:.2f}" r=".75"/></pattern>',
         f'<rect fill="url(#grid)" x="{left - 2}" y="{top - 2}" width="{right - left + 4}" height="{base - top + 4}"/>',
     ]
+    places = max(2, -Decimal(str(step)).adjusted())
     for j in range(round(ceiling / step) + 1):
-        body.append(text(left - 10, y(j * step) + 4, f"${j * step:.2f}", "", "end"))
+        body.append(
+            text(left - 10, y(j * step) + 4, f"${j * step:.{places}f}", "", "end")
+        )
     for turn in (1, *range(5, turns + 1, 5)):
         body.append(text(x(turn), base + 18, turn, "", "middle"))
     body += [
@@ -458,7 +459,7 @@ def requests(data):
     upper, pause = 230, 96
     lower, tokens = 452, 150
     waits = [t["minutes_since"] or 0 for t in turns]
-    wait_step = next(s for s in (5, 10, 20, 30, 60) if max(waits) / s <= 3.5)
+    wait_step = stride(max(waits), 3.5)
     wait_top = wait_step * -(-max(waits) // wait_step)
     full_top = 20_000 * -(-max(t["full"] for t in turns) // 20_000)
 
@@ -500,7 +501,7 @@ def requests(data):
         body.append(
             f'<line class="{"grid" if j else "axis"}" x1="{left}" x2="{width - right}" y1="{level:.1f}" y2="{level:.1f}"/>'
         )
-        body.append(text(left - 9, level + 4, j * wait_step, "tm", "end"))
+        body.append(text(left - 9, level + 4, f"{j * wait_step:g}", "tm", "end"))
     thick = min(20, span * 0.62)
     for i, wait in enumerate(waits):
         if i == 0:
@@ -778,7 +779,7 @@ def sessions(data):
                 at = list(zip(*(c[:count] for c in curves), strict=True))
                 lines[arm] = [(sum(v) / len(v), min(v), max(v)) for v in at]
         highest = max(v[-1][2] for v in lines.values())
-        step = next(s for s in (0.1, 0.2, 0.5, 1.0, 2.0) if highest / s <= 4.5)
+        step = stride(highest, 4.5)
         ceiling = step * -(-highest // step)
 
         def x(k, x0=x0, count=count):
@@ -1413,7 +1414,7 @@ def measured(data):
         + ".",
         wrap(
             "Modeled saving against sending the whole history, on conversations the fit had not seen. A bar runs "
-            "from the smallest saving to the largest across the settings priced on each benchmark's page."
+            "from the smallest saving to the largest across the settings priced for each benchmark."
         ),
         body,
     )
@@ -1423,9 +1424,8 @@ def billed(data):
     """One row per live workload: the hatched bar is the bill without compache, the blue one the bill with."""
     groups = data["billed"]
     x0, full = 310, 220
-    edge = x0 + full * max(
-        1, *(1 + row["change"] for group in groups for row in group["rows"])
-    )
+    # The longest bar is `full` wide: the bill without compache, or the largest bill with it if one went up.
+    whole = full / max(1, *(1 + r["change"] for g in groups for r in g["rows"]))
     body, y, said = (
         key([("hatch", "Bill without compache"), ("c", "Bill with compache")]),
         44,
@@ -1441,11 +1441,16 @@ def billed(data):
             bills = f"{money(row['without'])} to {money(row['with'])}"
             body += [
                 text(14, y, row["name"]),
-                square(x0, y - 10, full, 12, "hatch"),
-                square(x0, y - 10, full * (1 + row["change"]), 12, "c"),
-                text(edge + 14, y, change, "k"),
-                text(edge + 86, y, bills, "s"),
+                square(x0, y - 10, whole, 12, "hatch"),
+                square(x0, y - 10, whole * (1 + row["change"]), 12, "c"),
+                text(x0 + full + 14, y, change, "k"),
+                text(x0 + full + 86, y, bills, "s"),
             ]
+            if row["change"] > 0:
+                # Where the hatched bar ends under the blue one.
+                body.append(
+                    f'<line class="ring" x1="{x0 + whole:.1f}" x2="{x0 + whole:.1f}" y1="{y - 10}" y2="{y + 2}"/>'
+                )
             said.append(f"{group['group']}, {row['name']}: {bills}, {change}")
             y += 24
         y += 8
@@ -1454,9 +1459,10 @@ def billed(data):
         y - 14,
         "Billed by the provider: how much of the bill is left",
         "; ".join(said) + ".",
-        [
-            "Live runs, billed by the provider. A blue bar longer than its hatched one is a bill that went up."
-        ],
+        wrap(
+            "Live runs, billed by the provider. A blue bar that passes the notch where its hatched one ends is "
+            "a bill that went up."
+        ),
         body,
     )
 

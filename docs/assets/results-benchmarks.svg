@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="274" viewBox="0 0 760 274" role="img" aria-labelledby="t d">
 <title id="t">What compache was measured on</title>
-<desc id="d">DocChat, 30 document chats with retrieval: 43% to 89% less. Keeps questions and answers, retrieved text for one turn. BEAM, long personal chats, no retrieval: 57% to 91% less. Keeps every user message, drops earlier assistant text. LongDS, 68 data-analysis tasks, turn building on turn: 0% to 32% less. Keeps everything in five of six cases, only tunes the pings.</desc>
+<desc id="d">DocChat, 30 document chats with retrieval: 43% to 89% less. Keeps questions and answers, retrieved text for one turn. BEAM, Long personal chats, no retrieval: 57% to 91% less. Keeps every user message, drops earlier assistant text. LongDS, 68 data-analysis tasks, turn building on turn: 0% to 32% less. Keeps everything in five of six cases, only tunes the pings.</desc>
 <style>
 text{font-family:"IBM Plex Mono",ui-monospace,"SF Mono","DejaVu Sans Mono",Menlo,monospace;font-size:11px;fill:#302f2b}
 .surface{fill:#fff}.s{font-size:10.5px}.s,.t2{fill:#5f5d57}.tm{fill:#96938b}
@@ -33,7 +33,7 @@ text{fill:#ece9e2}.surface{fill:#0d1117}.s,.t2,.u,.cap{fill:#b5b2aa}.tm{fill:#8a
 <text x="578.0" y="44.0" class="k">43% to 89% less</text>
 <text x="320.0" y="64.0" class="s halo">Keeps questions and answers, retrieved text for one turn</text>
 <text x="0.0" y="104.0" class="k">BEAM</text>
-<text x="0.0" y="120.0" class="s">long personal chats, no retrieval</text>
+<text x="0.0" y="120.0" class="s">Long personal chats, no retrieval</text>
 <rect class="c" x="456.8" y="93.0" width="81.6" height="13.0" rx="1"/>
 <text x="578.0" y="104.0" class="k">57% to 91% less</text>
 <text x="320.0" y="124.0" class="s halo">Keeps every user message, drops earlier assistant text</text>
@@ -43,5 +43,5 @@ text{fill:#ece9e2}.surface{fill:#0d1117}.s,.t2,.u,.cap{fill:#b5b2aa}.tm{fill:#8a
 <text x="578.0" y="164.0" class="k">0% to 32% less</text>
 <text x="320.0" y="184.0" class="s halo">Keeps everything in five of six cases, only tunes the pings</text>
 <text x="0.0" y="246.0" class="cap">Modeled saving against sending the whole history, on conversations the fit had not seen. A bar runs from</text>
-<text x="0.0" y="263.0" class="cap">the smallest saving to the largest across the settings priced on each benchmark&#x27;s page.</text>
+<text x="0.0" y="263.0" class="cap">the smallest saving to the largest across the settings priced for each benchmark.</text>
 </svg>

@@ -108,6 +108,17 @@ compache wrap claude     # or codex, opencode, gemini and others
 
 ![Modeled saving against sending the whole history. DocChat, 30 document chats with retrieval: 43% to 89% less. BEAM, long personal chats without retrieval: 57% to 91% less. LongDS, 68 data-analysis tasks: 0% to 32% less](docs/assets/results-benchmarks.svg)
 
+<details>
+<summary>The same numbers as a table</summary>
+
+| Benchmark | What it is | What the fit chose | Saving |
+|:--|:--|:--|--:|
+| DocChat | 30 document chats with retrieval | Keeps questions and answers, retrieved text for one turn | 43% to 89% |
+| BEAM | Long personal chats, no retrieval | Keeps every user message, drops earlier assistant text | 57% to 91% |
+| LongDS | 68 data-analysis tasks, turn building on turn | Keeps everything in five of six cases, only tunes the pings | 0% to 32% |
+
+</details>
+
 The saving is largest where most of the history is never needed again, and smallest where every turn builds on the work before it. [The benchmarks](benchmarks/README.md)
 
 ### Every integration, three kinds of users

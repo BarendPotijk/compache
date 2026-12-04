@@ -9,7 +9,7 @@
   },
   {
    "name": "BEAM",
-   "what": "long personal chats, no retrieval",
+   "what": "Long personal chats, no retrieval",
    "low": 0.57,
    "high": 0.91,
    "kept": "Keeps every user message, drops earlier assistant text"
