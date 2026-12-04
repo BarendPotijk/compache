@@ -241,7 +241,9 @@ def _codex(path: Path) -> Iterator[dict]:
                 )
     close()
     for k, messages in enumerate(parts):
-        thread = _thread(f"{session}#{k + 1}" if k else session, messages, task or session)
+        thread = _thread(
+            f"{session}#{k + 1}" if k else session, messages, task or session
+        )
         if thread is not None:
             yield thread
 

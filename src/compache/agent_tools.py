@@ -7,11 +7,12 @@ import json
 import math
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 
 from .errors import ContractError
 
 
-def tool_group(names):
+def tool_group(names: str | Iterable[str]) -> str | None:
     """A stable fingerprint of the tools dispatched together. Never include arguments or call IDs."""
     if isinstance(names, str):
         names = [names]

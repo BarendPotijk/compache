@@ -3,10 +3,13 @@
 import io
 import json
 import tempfile
+import tomllib
 import unittest
+from importlib import metadata
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
+import compache
 from compache.cli import main
 from compache.threads import Thread, write_threads
 
@@ -193,6 +196,20 @@ class CommandTests(unittest.TestCase):
             (self.base / "packets.jsonl").read_text(),
         )
 
+    def test_the_version_is_the_one_pyproject_declares(self):
+        root = Path(__file__).parent.parent
+        project = tomllib.loads((root / "pyproject.toml").read_text("utf-8"))
+        declared = project["project"]["version"]
+        # The Hermes plugin names it too.
+        plugin = (root / "integrations" / "hermes" / "plugin.yaml").read_text("utf-8")
+        self.assertIn(f"\nversion: {declared}\n", plugin)
+        try:
+            installed = metadata.version("compache")
+        except metadata.PackageNotFoundError:
+            self.skipTest("compache is not installed: a source tree has no version")
+        # After a new version in pyproject.toml, install again: `pip install -e .`
+        self.assertEqual((compache.__version__, installed), (declared, declared))
+
     def test_models_lists_the_price_sheet(self):
         status, out, _ = run("models")
         self.assertEqual(status, 0)
@@ -223,6 +240,14 @@ class CommandTests(unittest.TestCase):
         status, _, err = run("pull", "otel")
         self.assertEqual(status, 1)
         self.assertIn("compache pull otel spans.jsonl", err)
+
+    def test_an_empty_file_is_an_error_and_no_traceback(self):
+        (self.base / "empty.jsonl").write_text("")
+        status, out, err = run(
+            "fit", self.base / "empty.jsonl", "--model", "gpt-6-luna"
+        )
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("no threads", err)
 
     def test_an_unknown_model_is_an_error_not_a_guess(self):
         status, _, err = run(

@@ -374,6 +374,14 @@ class FitTests(unittest.TestCase):
     def test_too_little_data_is_refused(self):
         with self.assertRaises(compache.ContractError):
             compache.fit(threads(count=1), model=SPEC)
+        # No threads at all, as from an empty file, is refused the same way.
+        for none in ([], None):
+            with self.assertRaisesRegex(compache.ContractError, "no threads"):
+                compache.fit(none, model=SPEC)
+            with self.assertRaisesRegex(compache.ContractError, "no threads"):
+                compache.replay(fitted(), none)
+            with self.assertRaisesRegex(compache.ContractError, "no threads"):
+                compache.profile(none, model=SPEC)
         with self.assertRaises(compache.ContractError):
             compache.Policy({"schema_version": "other"})
 
@@ -723,6 +731,26 @@ class SessionTests(unittest.TestCase):
             session.prepare(
                 "Question without text for a passage.", [{"document_id": "x"}], at=500.0
             )
+
+    def test_what_only_an_agent_s_session_does_leaves_a_chat_s_as_it_is(self):
+        session, other = fitted().session("one"), fitted().session("two")
+        self.assertIsNone(session.copy())
+        self.assertIsNone(session.follows(other))
+        self.assertIsNone(session.thought(0, 100))
+        self.assertIsNone(session.carries([0]))
+        self.assertEqual(session.without([0]), [])
+        turn = session.prepare("Describe item 1.", ["A document. " * 100], at=10.0)
+        with self.assertRaisesRegex(compache.ContractError, "call by call"):
+            session.elsewhere(turn, ANSWER)
+        # The turn is still there to be answered.
+        self.assertIsNotNone(session.complete(turn, ANSWER, at=20.0))
+
+    def test_an_answer_given_elsewhere_needs_a_prepared_turn(self):
+        session = compache.default_policy("claude-sonnet-5-5", agent=True).session("t")
+        turn = session.prepare("Describe item 1.", ["A document. " * 100], at=10.0)
+        session.elsewhere(turn, ANSWER)
+        with self.assertRaisesRegex(compache.ContractError, "no prepared turn"):
+            session.elsewhere(turn, ANSWER)
 
 
 class ModelTests(unittest.TestCase):

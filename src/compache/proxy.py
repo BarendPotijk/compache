@@ -416,6 +416,11 @@ def serve(
             except (BrokenPipeError, ConnectionResetError):
                 # The caller went away. Closing the events releases the provider's connection.
                 self.close_connection = True
+            except Exception:
+                # The status and headers are out, so there is no answering any more: the stream
+                # ends short of its last chunk, which a caller reads as the failure that it is.
+                logger.warning("compache proxy: a stream broke off", exc_info=True)
+                self.close_connection = True
             finally:
                 closing = getattr(result.events, "close", None)
                 if closing is not None:
@@ -482,7 +487,7 @@ def serve(
             ):
                 try:
                     body = json.loads(_decoded(raw, headers.get("content-encoding")))
-                except Exception:
+                except Exception:  # noqa: BLE001
                     # Whatever is wrong with it is for the provider to say.
                     body = None
             if body is None:
@@ -545,7 +550,8 @@ def serve(
                     self._answer(
                         502, [("Content-Type", "application/json")], message.encode()
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001
+                    # The caller has gone as well: there is nobody left to tell.
                     self.close_connection = True
 
         do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = _guarded

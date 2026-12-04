@@ -37,6 +37,7 @@ from .record import load as load_record
 
 __all__ = [
     "ContractError",
+    "Rows",
     "Thread",
     "canonical_usage",
     "filler",
@@ -464,6 +465,10 @@ class Thread:
 
     def to_dict(self) -> dict:
         return copy.deepcopy(self._data)
+
+
+# Threads or labels as a caller gives them: a JSONL file, a folder of them, or the rows.
+Rows = str | Path | Iterable[dict | Thread]
 
 
 # -- simple shapes ---------------------------------------------------------

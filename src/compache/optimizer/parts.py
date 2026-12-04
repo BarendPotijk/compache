@@ -369,7 +369,7 @@ def protected_sources(request: Request):
                     re.I,
                 )
             )
-            for i, (start, end, doc) in enumerate(mentions):
+            for i, (start, _end, doc) in enumerate(mentions):
                 scope = citation[
                     start : mentions[i + 1][0]
                     if i + 1 < len(mentions)

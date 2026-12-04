@@ -241,6 +241,28 @@ class MiddlewareTests(unittest.TestCase):
             self.assertEqual(threads[0]["runs"][0]["calls"], 4)
             self.assertEqual(len(threads[0]["runs"][0]["steps"]), 4)
 
+    def test_a_fault_in_the_middleware_is_counted_or_raised(self):
+        import os
+        from unittest import mock
+
+        from compache.live import STRICT
+
+        # Before the request is shown to the policy, and after.
+        for broken in ("compache.langchain._body", "compache.langchain._shown"):
+            fault = mock.patch(broken, side_effect=KeyError("a fault in here"))
+            with self.subTest(broken), fault:
+                live = compache.Live(policy(rounds=1))
+                agent, config, _ = self.agent(live, files=1)
+                with mock.patch.dict(os.environ, {STRICT: ""}):
+                    with self.assertLogs("compache", "WARNING"):
+                        state = self.ask(agent, config)
+                self.assertEqual(state["messages"][-1].content, "All done.")
+                self.assertGreater(live.stats["errors"], 0)
+                agent, config, _ = self.agent(compache.Live(policy(rounds=1)), files=1)
+                with mock.patch.dict(os.environ, {STRICT: "1"}):
+                    with self.assertRaises(KeyError):
+                        self.ask(agent, config)
+
     def test_without_a_thread_nothing_is_changed(self):
         live = compache.Live(policy(rounds=1))
         agent, _, seen = self.agent(live)

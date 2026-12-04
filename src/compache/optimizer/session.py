@@ -313,9 +313,9 @@ class WorkloadSession:
         self._anchor = self._anchor_header_key = None
         self._errors = EditErrorHistory()
         self._measured_header_key = self._measured_header = None
-        self._committed_response_ids = set()
+        self._committed_response_ids: set = set()
         self._last_header = self._held_capacity = None
-        self.archived_ids = frozenset()
+        self.archived_ids: frozenset = frozenset()
         self._pending = self._cached = self._ping_view = None
         self.last_ping_receipt = None
         self._refreshed = self._last_run = self._last_start = self._last_finish = None

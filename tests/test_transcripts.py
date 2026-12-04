@@ -228,7 +228,9 @@ class ReadTests(unittest.TestCase):
                 rows[0]["payload"]["session_id"] = "parent"
                 written(Path(folder) / f"rollout-{name}.jsonl", rows)
             parent, worker = transcripts.pull("codex", folder)[0]
-        self.assertEqual((parent["thread_id"], worker["thread_id"]), ("parent", "worker"))
+        self.assertEqual(
+            (parent["thread_id"], worker["thread_id"]), ("parent", "worker")
+        )
         fitted = compache.fit([parent], agent=True)
         with self.assertRaisesRegex(compache.ContractError, "training task"):
             compache.replay(fitted, [worker])

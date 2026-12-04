@@ -52,6 +52,8 @@ Use `AsyncOpenAI()` or `AsyncAnthropic()` with `await` inside the same ordinary 
 
 To **observe first**, use `compache.wrap(client, record="compache-record")`. To **learn and apply**, use `compache.wrap(client, learn="compache-record")`. An explicit `sample=0.1` enables extra model requests for notes on a sampled share of turns. Keep-warm requests can also incur provider charges when a policy enables them. Use `pings=False` on the wrapper to disable background pings. A ping goes out [only on a stable cache](how-it-works.md#in-the-request-path): where your latest request began as the one before it did. After a completed model request, check `client.compache.stats["calls"]` and `client.compache.tokens`. The `reopened` counter counts tool invocations, including searches that found no match.
 
+An async client keeps its event loop free by doing compache's work on worker threads: each call in flight, and each stream being read, holds one thread from a pool of 2,048 until the provider has answered. An application that holds more than that open at once queues the rest.
+
 Follow the [offline chatbot walkthrough](../examples/README.md#put-a-policy-in-a-chatbot-request) to see the archived fact, the extra provider request and the answer returned to the application.
 
 ### Python frameworks
@@ -182,6 +184,8 @@ curl -fsS http://127.0.0.1:8787/compache/stats
 Health returns `"status": "ok"`. A supported model call increments `calls`; a health probe alone leaves it unchanged. With several workers or functions, nothing has to be shared: a process that meets a conversation whose last turns went out elsewhere weighs how likely its cache still lives, from the fitted returns, as every other process does, so each sends what the others would have. Keep-warm pings need a process that stays up. Store records and learned policy files on a persistent volume. Per-process counters start again after restart.
 
 As a container that is always on, it learns in a volume: `docker build -t compache . && docker run -d --restart unless-stopped -p 127.0.0.1:8787:8787 -v compache:/data compache`. Arguments of its own replace that, such as `--policy`.
+
+**Keep the proxy on a trusted network.** It listens on `127.0.0.1` unless `--host` says otherwise, speaks plain HTTP and asks its callers for nothing: whoever can reach the port can send requests through it and read its counters. One proxy serves one application. A conversation is recognized by its name or by what it has said, not by the credentials that sent it, and those are forwarded as they came. Beside the application, or in the same pod, is where it belongs. In front of anything else, put TLS and authentication of your own.
 
 **Set the upstream before sending a credentialed request.** By default, the standalone proxy forwards to the public OpenAI, Anthropic or Google endpoint selected by request format. For a gateway, Azure, Vertex AI or Foundry deployment, supply its intended origin with `--upstream URL`, or set `--openai-url`, `--anthropic-url` or `--gemini-url` per provider. The proxy appends the incoming request path to the configured base URL. Include each path prefix once. It forwards the client's provider credentials. The optional `--careful` flag checks for unfamiliar key formats before sending them to public endpoints.
 

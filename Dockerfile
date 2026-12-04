@@ -1,4 +1,4 @@
-# The proxy as a container: docker build -t compache . && docker run -p 8787:8787 -v compache:/data compache
+# The proxy as a container: docker build -t compache . && docker run -p 127.0.0.1:8787:8787 -v compache:/data compache
 FROM python:3.13-slim
 WORKDIR /app
 COPY pyproject.toml README.md LICENCE.md ./

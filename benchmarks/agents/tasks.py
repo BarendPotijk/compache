@@ -568,7 +568,7 @@ def rules(r: random.Random) -> dict[str, dict]:
             """[(100, [1, 1, 1]), (101, [0, 3, 4])]""",
         ),
         "due_date": rule(
-            f"""
+            """
             `due_date(year, month, day, workdays, holidays)` gives the date, as `(year, month, day)`, that lies that
             many working days after the given one. Saturdays, Sundays and the `(month, day)` pairs in `holidays`
             are no working days, and the given day itself never counts. With zero workdays it is the given day

@@ -36,7 +36,9 @@ def main():
     if not report["complete"]:
         raise RuntimeError("Replay did not cover every turn in both arms")
     counts = report["coverage_by_thread"][heldout[0]["thread_id"]]
-    print(f"Historical requirements retained: {counts['retained']}/{counts['required']}")
+    print(
+        f"Historical requirements retained: {counts['retained']}/{counts['required']}"
+    )
     costs = report["cost_per_1000_turns"]
     print(f"Modeled {costs['unit']} per 1,000 turns, policy: {costs['policy']:.2f}")
     print(

@@ -54,9 +54,71 @@ compache = "compache.cli:main"
 [project.entry-points."hermes_agent.plugins"]
 compache = "compache.hermes:register"
 
+[dependency-groups]
+# What the checks in CONTRIBUTING.md run with, and CI's lint job.
+dev = [
+    "pytest>=8",
+    "ruff>=0.16.9,<0.17",
+    "mypy>=2.3,<3",
+]
+
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
 source-include = [".claude-plugin/**", "docs/**", "examples/**", "integrations/**", "scripts/**", "skills/**", "benchmarks/**", "tests/**", "site/**"]
+
+[tool.ruff]
+target-version = "py311"
+# The examples in the docs are laid out for reading, not by the formatter.
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+# Pyflakes, pycodestyle's errors, likely bugs, and BLE: an `except Exception` that neither
+# logs nor raises. compache survives its own errors, and never without saying so.
+select = ["E4", "E7", "E9", "F", "B", "BLE"]
+# zip() without strict=: the lengths are checked where they can differ.
+ignore = ["B905"]
+
+[tool.ruff.lint.per-file-ignores]
+# Those rules are for the code that ships. Tests and benchmarks are held to Pyflakes.
+"tests/**" = ["B", "BLE"]
+"benchmarks/**" = ["B", "BLE"]
+
+[tool.mypy]
+files = ["src/compache"]
+python_version = "3.11"
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+# The SDKs and frameworks compache can sit in, and certifi's certificates where a Python
+# ships none. They are the application's to install.
+module = ["httpx.*", "litellm.*", "langchain.*", "langchain_core.*", "langgraph.*", "agent.*", "hermes_cli.*", "certifi"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Not yet clean. A module leaves this list when it is, and none joins it.
+module = [
+    "compache.agent",
+    "compache.api",
+    "compache.hermes",
+    "compache.labels",
+    "compache.langchain",
+    "compache.launch",
+    "compache.litellm",
+    "compache.live",
+    "compache.mlflow",
+    "compache.optimizer.parts",
+    "compache.optimizer.recovery",
+    "compache.places",
+    "compache.profile",
+    "compache.proxy",
+    "compache.threads",
+    "compache.wire",
+    "compache.wrap",
+]
+ignore_errors = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

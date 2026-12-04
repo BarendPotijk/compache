@@ -3,14 +3,16 @@
 import copy
 import gc
 import json
+import os
 import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import compache
 from compache import notes, wire
-from compache.live import Live, Result
+from compache.live import STRICT, Live, Result
 from compache.record import load, load_calls
 from compache.wrap import start_pings
 from fakes import NOTE_ASKED, NOTICE, FakeModel, noticed, read_stream, unmarked
@@ -216,9 +218,14 @@ class ObserveTests(unittest.TestCase):
             ("/v1/chat/completions", b"raw"),
             ("/v1/responses", {"previous_response_id": "r1", "input": "next"}),
         ):
-            self.assertEqual(live.exchange(path, body, send).json, {"ok": True})
+            # In production, that is: the tests themselves run strict.
+            with mock.patch.dict(os.environ, {STRICT: ""}):
+                self.assertEqual(live.exchange(path, body, send).json, {"ok": True})
             self.assertIs(seen[-1], body)
         self.assertEqual(live.stats["passed_through"], 5)
+        # Only the one that could not be read counts as an error. The others are left alone
+        # by design: no API of a model, nothing asked, no JSON, a conversation kept elsewhere.
+        self.assertEqual(live.stats["errors"], 1)
 
     def test_a_fit_from_the_record_of_live_traffic(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2235,6 +2242,38 @@ class LifetimeTests(unittest.TestCase):
         # The first call of a turn reads what the ping before it left.
         self.assertGreater(app.seen[-2]["usage"]["cache_read_input_tokens"], 300)
 
+    def test_a_ping_that_waited_for_others_is_judged_by_when_it_goes_out(self):
+        live = self.live()
+        live.policy = self.fit(4200)
+        answer = self.model.send
+
+        def slow(path):
+            send = answer(path)
+
+            def taking_its_time(body):
+                reply = send(body)
+                if body.get("max_tokens") == 1:
+                    # The provider takes a minute and a half to answer a ping.
+                    self.clock.at += 90
+                return reply
+
+            return taking_its_time
+
+        self.model.send = slow
+        for k in range(3):
+            app = ClaudeApp(live, self.model, thread=f"waiting-{k}")
+            app.turn("Question 1?", passage(k + 1))
+        # All three fall due at once, 45 seconds before the hour is over.
+        self.clock.at = live.next_ping_at()
+        # The first is in time. By then the others' caches have expired: a ping would
+        # write them again at the price of a write, and keeps nothing warm.
+        read = live.tokens["cache_read"]
+        self.assertEqual(live.tick(), 1)
+        self.assertEqual(live.stats["pings"], 1)
+        self.assertIsNone(live.next_ping_at())
+        # And the one that went out read what it was sent to keep.
+        self.assertGreater(live.tokens["cache_read"] - read, 300)
+
     def test_without_a_policy_nothing_asks_for_anything(self):
         clock = Clock(1_820_000_000.0)
         model = FakeModel(claude_looping, clock=clock)
@@ -2556,6 +2595,192 @@ class ObservedTests(unittest.TestCase):
         live = Live(fitted())
         with self.assertRaisesRegex(ValueError, "already made"):
             live.observe("/v1/chat/completions", {"messages": []}, {})
+
+
+class FailureTests(unittest.TestCase):
+    """What goes wrong in here lets a request pass unchanged, and is counted and logged."""
+
+    PATH = "/v1/chat/completions"
+    BODY = {
+        "model": "gpt-6-luna",
+        "messages": [{"role": "user", "content": "Question 1?"}],
+    }
+
+    def setUp(self):
+        self.model, self.live = FakeModel(), Live()
+        self.broken = mock.patch.object(
+            wire.OpenAIChat, "scan", side_effect=KeyError("a fault in here")
+        )
+
+    def test_what_is_no_turn_of_a_conversation_passes_without_a_word(self):
+        sent = []
+
+        def send(body):
+            sent.append(body)
+            return Result(200, json={})
+
+        # A path of no API that is known here, and a request that asks nothing.
+        embedded = {"input": "words"}
+        asks_nothing = {"model": "gpt-6-luna", "messages": []}
+        with self.assertNoLogs("compache", level="DEBUG"):
+            self.live.exchange("/v1/embeddings", embedded, send)
+            self.live.exchange(self.PATH, asks_nothing, send)
+        self.assertEqual(sent, [embedded, asks_nothing])
+        stats = self.live.stats
+        self.assertEqual((stats["passed_through"], stats["errors"]), (2, 0))
+
+    def test_an_error_is_counted_and_logged_and_the_request_passes_as_written(self):
+        with mock.patch.dict(os.environ, {STRICT: ""}), self.broken:
+            with self.assertLogs("compache.live", level="DEBUG") as logged:
+                replies = [
+                    self.live.exchange(self.PATH, self.BODY, self.model.send())
+                    for _ in range(2)
+                ]
+        self.assertEqual([reply.status for reply in replies], [200, 200])
+        self.assertEqual(self.model.bodies, [self.BODY, self.BODY])
+        stats = self.live.stats
+        self.assertEqual((stats["passed_through"], stats["errors"]), (2, 2))
+        # A warning with its traceback the first time, and no more than a debug line after.
+        self.assertEqual([r.levelname for r in logged.records], ["WARNING", "DEBUG"])
+        self.assertIsInstance(logged.records[0].exc_info[1], KeyError)
+
+    def test_under_strict_the_error_is_raised_instead(self):
+        with mock.patch.dict(os.environ, {STRICT: "1"}), self.broken:
+            with self.assertRaisesRegex(KeyError, "a fault in here"):
+                self.live.exchange(self.PATH, self.BODY, self.model.send())
+        self.assertEqual(self.model.bodies, [])
+        # Counted all the same, as a proxy that answers 502 for it shows in its metrics.
+        self.assertEqual(self.live.stats["errors"], 1)
+
+    def test_only_a_yes_is_strict(self):
+        said = {"1": True, "true": True, "Yes": True, "on": True}
+        said |= {"": False, "0": False, "false": False, "no": False}
+        for value, raised in said.items():
+            with self.subTest(value), self.broken:
+                with mock.patch.dict(os.environ, {STRICT: value}):
+                    send = FakeModel().send()
+                    if raised:
+                        with self.assertRaises(KeyError):
+                            Live().exchange(self.PATH, self.BODY, send)
+                    else:
+                        reply = Live().exchange(self.PATH, self.BODY, send)
+                        self.assertEqual(reply.status, 200)
+
+    def test_another_fault_of_the_same_kind_is_a_warning_again(self):
+        def one(body):
+            raise KeyError("one fault")
+
+        def another(body):
+            raise KeyError("another fault")
+
+        with mock.patch.dict(os.environ, {STRICT: ""}):
+            with self.assertLogs("compache.live", level="DEBUG") as logged:
+                for scan in (one, one, another):
+                    with mock.patch.object(wire.OpenAIChat, "scan", scan):
+                        self.live.exchange(self.PATH, self.BODY, self.model.send())
+        # Told apart by where they were raised, not by what kind of error they are.
+        levels = [record.levelname for record in logged.records]
+        self.assertEqual(levels, ["WARNING", "DEBUG", "WARNING"])
+
+    def test_every_place_a_request_may_pass_unchanged_counts_it(self):
+        unprepared = mock.patch.object(
+            Live, "_prepare", side_effect=KeyError("a fault in here")
+        )
+        warming = {**self.BODY, "max_tokens": 1}
+        places = {
+            "read": (self.broken, self.BODY, False),
+            "prepared": (unprepared, self.BODY, False),
+            "prepared to warm the cache": (unprepared, warming, False),
+            "read for a host that sends it": (self.broken, self.BODY, True),
+            "prepared for a host that sends it": (unprepared, self.BODY, True),
+        }
+        for place, (fault, body, viewed) in places.items():
+            model, live = FakeModel(), Live()
+
+            def go(live=live, model=model, body=body, viewed=viewed):
+                if viewed:
+                    return live.view(self.PATH, body, thread="t")
+                return live.exchange(self.PATH, body, model.send())
+
+            with self.subTest(place), fault:
+                with mock.patch.dict(os.environ, {STRICT: ""}):
+                    with self.assertLogs("compache.live", level="WARNING"):
+                        found = go()
+                # As the application wrote it, whichever way it goes out.
+                self.assertEqual(
+                    found if viewed else model.bodies, body if viewed else [body]
+                )
+                self.assertEqual(live.stats["errors"], 1)
+                with mock.patch.dict(os.environ, {STRICT: "1"}):
+                    with self.assertRaises(KeyError):
+                        go()
+                self.assertEqual(live.stats["errors"], 2)
+
+    def test_a_fault_in_applying_the_policy_is_counted_or_raised(self):
+        policy = compache.default_policy("gpt-6-luna", agent=True)
+        # A fault of any kind, also one that the session below reports as a broken contract.
+        for fault in (KeyError("a fault in here"), compache.ContractError("no turn")):
+            unapplied = mock.patch.object(Live, "_apply", side_effect=fault)
+            model, live = FakeModel(), Live(policy)
+            with self.subTest(type(fault).__name__), unapplied:
+                with mock.patch.dict(os.environ, {STRICT: ""}):
+                    with self.assertLogs("compache.live", level="DEBUG") as logged:
+                        for name in ("one", "another"):
+                            send = model.send()
+                            reply = live.exchange(
+                                self.PATH, self.BODY, send, thread=name
+                            )
+                            self.assertEqual(reply.status, 200)
+                # Both went out as the application wrote them.
+                self.assertEqual(model.bodies, [self.BODY, self.BODY])
+                stats = live.stats
+                self.assertEqual((stats["errors"], stats["stood_down"]), (2, 2))
+                # A conversation loses its policy once, and each one that does is a warning.
+                levels = [record.levelname for record in logged.records]
+                self.assertEqual(levels, ["WARNING", "WARNING"])
+                strict = Live(policy)
+                with mock.patch.dict(os.environ, {STRICT: "1"}):
+                    with self.assertRaises(type(fault)):
+                        strict.exchange(self.PATH, self.BODY, model.send(), thread="t")
+                self.assertEqual(strict.stats["errors"], 1)
+
+    def test_a_request_that_fits_under_no_cut_is_refused_by_design(self):
+        from compache.optimizer.session import WorkloadAdmissionError
+
+        policy = compache.default_policy("gpt-6-luna", agent=True)
+        too_large = WorkloadAdmissionError({}, 1000, "infeasible")
+        model, live = FakeModel(), Live(policy)
+        # No error, and not raised under strict, which the tests run with.
+        with mock.patch.object(Live, "_apply", side_effect=too_large):
+            with self.assertLogs("compache.live", level="WARNING") as logged:
+                reply = live.exchange(self.PATH, self.BODY, model.send(), thread="t")
+        self.assertEqual((reply.status, model.bodies), (200, [self.BODY]))
+        stats = live.stats
+        self.assertEqual((stats["errors"], stats["stood_down"]), (0, 1))
+        self.assertIsNone(logged.records[0].exc_info)
+
+    def test_a_fault_in_taking_an_answer_counts_and_the_policy_steps_aside(self):
+        policy = compache.default_policy("gpt-6-luna", agent=True)
+        untaken = mock.patch(
+            "compache.api.Session.complete", side_effect=KeyError("a fault in here")
+        )
+        # The provider has answered by then: the answer is the application's, strict or not.
+        for value in ("", "1"):
+            model, live = FakeModel(), Live(policy)
+            with self.subTest(strict=value), untaken:
+                with mock.patch.dict(os.environ, {STRICT: value}):
+                    with self.assertLogs("compache.live", level="WARNING"):
+                        send = model.send()
+                        reply = live.exchange(self.PATH, self.BODY, send, thread="t")
+                self.assertEqual(reply.status, 200)
+                stats = live.stats
+                self.assertEqual((stats["errors"], stats["stood_down"]), (1, 1))
+                self.assertEqual(stats["turns"], 1)
+
+    def test_a_conversation_kept_by_the_provider_is_concluded_without_a_word(self):
+        kept = {"previous_response_id": "r1", "input": "next"}
+        with self.assertNoLogs("compache", level="DEBUG"):
+            self.live.conclude("/v1/responses", kept, thread="t")
 
 
 class ClockTests(unittest.TestCase):

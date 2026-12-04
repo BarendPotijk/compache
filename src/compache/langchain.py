@@ -26,7 +26,7 @@ import logging
 from typing import Any
 
 from . import wire
-from .live import _AGENT_TOOL, _REOPEN, Live
+from .live import _AGENT_TOOL, _REOPEN, Live, strict
 from .wrap import async_http_client, http_client, thread
 
 __all__ = ["clients", "middleware"]
@@ -56,7 +56,8 @@ def _thread_id(request=None) -> str | None:
             from langgraph.config import get_config
 
             found = (get_config().get("configurable") or {}).get("thread_id")
-        except Exception:
+        except Exception:  # noqa: BLE001
+            # Outside a graph there is no config to ask.
             found = None
     return None if found is None else str(found)
 
@@ -87,7 +88,8 @@ def _body(request) -> tuple[dict, list]:
             tools.append(
                 tool if isinstance(tool, dict) else convert_to_openai_tool(tool)
             )
-        except Exception:
+        except Exception:  # noqa: BLE001
+            # A tool that LangChain cannot convert still has a name.
             tools.append({"type": "function", "function": {"name": str(tool)}})
     model = getattr(request.model, "model_name", None) or getattr(
         request.model, "model", None
@@ -319,9 +321,10 @@ def middleware(live: Live | None = None):
                 body, owners = _body(request)
                 shown = live.show(_PATH, body, thread=name)
             except Exception:
-                logger.warning(
-                    "compache: a request was passed on unchanged", exc_info=True
-                )
+                # Raised under strict, where `Live` has counted what it raised itself.
+                if strict():
+                    raise
+                live.failed("a request was passed on unchanged")
                 return name, request, None
             try:
                 changed = _shown(request, body, shown.body, owners)
@@ -336,9 +339,8 @@ def middleware(live: Live | None = None):
                 )
             except Exception:
                 shown.over()
-                logger.warning(
-                    "compache: a request was passed on unchanged", exc_info=True
-                )
+                if live.failed("a request was passed on unchanged"):
+                    raise
                 return name, request, None
 
         def _after(self, name, books, response):

@@ -7,13 +7,15 @@ import json
 import threading
 import time
 import weakref
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 from . import agent
 from .errors import ContractError
-from .models import cache_lifetimes, model_spec, pricing
+from .models import Model, cache_lifetimes, model_spec, pricing
 from .optimizer.cache_breaks import CacheBreakChecker, CacheScope
 from .optimizer.contracts import ModelSpec, number, seconds
 from .optimizer.distribution import alive_chance
@@ -27,6 +29,7 @@ from .profile import header_size, measure, workload
 from .record import SIZES_ONLY, is_record
 from .record import load as load_record
 from .threads import (
+    Rows,
     Thread,
     cache_read_reported,
     canonical_usage,
@@ -68,6 +71,8 @@ def _threads(source, model=None):
     Without `model` the threads are priced as the model most of them record.
     """
     rows = _rows(source)
+    if not rows:
+        raise ContractError("no threads: expected at least one conversation")
     found = recorded(rows)
     if model is None:
         model = found["model"]
@@ -124,15 +129,15 @@ def _observed_until(threads, given, read=None):
 
 
 def fit(
-    threads,
-    labels=None,
+    threads: Rows,
+    labels: Rows | None = None,
     *,
-    model=None,
-    system_prompt=None,
-    tools=None,
-    observed_until=None,
-    min_retention=None,
-    **options,
+    model: Model | None = None,
+    system_prompt: str | None = None,
+    tools: Iterable[dict] | None = None,
+    observed_until: str | None = None,
+    min_retention: float | None = None,
+    **options: Any,
 ) -> Policy:
     """Fit what to keep in view, how many keep-warm pings to send and how long the cache is to live.
 
@@ -252,7 +257,14 @@ def fit(
     return policy
 
 
-def replay(policy, threads, labels=None, *, observed_until=None, **options) -> dict:
+def replay(
+    policy: Policy | dict,
+    threads: Rows,
+    labels: Rows | None = None,
+    *,
+    observed_until: str | None = None,
+    **options: Any,
+) -> dict:
     """Price a fitted policy on threads it has not seen, against keeping everything.
 
     With labels the report also says how much of what those threads needed
@@ -396,10 +408,10 @@ class Policy:
         self._lock = threading.Lock()
 
     @classmethod
-    def load(cls, path) -> Policy:
+    def load(cls, path: str | Path) -> Policy:
         return cls(json.loads(Path(path).read_text("utf-8")))
 
-    def save(self, path) -> None:
+    def save(self, path: str | Path) -> None:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
@@ -685,7 +697,13 @@ class Policy:
                 lines.append(f"{saving:.0%} cheaper than keeping everything.")
         return "\n".join(lines)
 
-    def session(self, thread_id: str, *, system_prompt=None, tools=None) -> Session:
+    def session(
+        self,
+        thread_id: str,
+        *,
+        system_prompt: str | None = None,
+        tools: list | None = None,
+    ) -> Session:
         """The session of one conversation. Keep it for as long as the conversation lives."""
         with self._lock:
             # Conversations open at the same moment on a server: set up once, and in full.
@@ -784,7 +802,8 @@ class Session:
 
     def follows(self, other: Session) -> None:
         """Take over how warm the cache is from a conversation that went on from the same start."""
-        self._engine.follows(other._engine)
+        if self.policy.agentic:
+            self._engine.follows(other._engine)
 
     def _request(self, run, parts):
         return Request(
@@ -951,15 +970,17 @@ class Session:
 
     def thought(self, place, tokens: int) -> None:
         """Say that a message of the conversation holds reasoning of about that size."""
-        self._engine.thought(place, tokens)
+        if self.policy.agentic:
+            self._engine.thought(place, tokens)
 
     def carries(self, places) -> None:
         """Say which messages of the request still hold reasoning."""
-        self._engine.carries(places)
+        if self.policy.agentic:
+            self._engine.carries(places)
 
     def without(self, places) -> list:
         """Those of the messages with reasoning that go out without it."""
-        return self._engine.without(places)
+        return self._engine.without(places) if self.policy.agentic else []
 
     def binds(self, does: bool) -> None:
         """Say whether the model takes its reasoning back only behind what stood ahead of it when it was made."""
@@ -993,6 +1014,12 @@ class Session:
 
     def elsewhere(self, turn: Turn, answer: str) -> None:
         """Record the answer to a turn that another model gave. Only an agent's session takes it."""
+        if not self.policy.agentic:
+            raise ContractError(
+                "only a policy that decides call by call takes an answer given elsewhere"
+            )
+        if self._pending is None or self._pending[0] is not turn.plan.request:
+            raise ContractError("no prepared turn to answer")
         request, parts = self._pending
         named, run = f"{request.run_id}:output", request.run_index
         source = Source(named, "output", run, answer)

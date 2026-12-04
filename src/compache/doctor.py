@@ -85,7 +85,8 @@ def _way_through() -> str | None:
         with opener.open(request, timeout=10) as reply:
             said = json.load(reply)["choices"][0]["message"]["content"]
         return None if said == "here" else f"the reply came back as {said!r}"
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
+        # Whatever went wrong is what the doctor reports.
         return str(error) or type(error).__name__
     finally:
         for server in servers:
@@ -101,7 +102,8 @@ def _running(port: int) -> dict | None:
             f"http://127.0.0.1:{port}/compache/health", timeout=2
         ) as reply:
             found = json.load(reply)
-    except Exception:
+    except Exception:  # noqa: BLE001
+        # Anything but a proxy's own answer means that none is running there.
         return None
     return found if isinstance(found, dict) and "calls" in found else None
 

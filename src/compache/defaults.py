@@ -17,10 +17,11 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import asdict
+from typing import Any
 
 from .agent import SCHEMA, default_header, default_recipe
 from .api import Policy, fit
-from .models import cache_lifetimes, model_spec, pricing
+from .models import Model, cache_lifetimes, model_spec, pricing
 from .record import SIZES_ONLY
 
 __all__ = ["WORKLOAD", "default_policy", "default_workload"]
@@ -64,7 +65,8 @@ def default_workload(seed: int = 42, **changes) -> tuple[list[dict], list[dict]]
     for i in range(given["threads"]):
         name = f"default-{i:03d}"
         turns = max(1, min(160, round(_lognormal(rng, *given["turns"]))))
-        at, runs = _START + i * 86_400, []
+        at: float = _START + i * 86_400
+        runs = []
         for n in range(1, turns + 1):
             if n > 1:
                 at += 60 * _lognormal(rng, *given["away_minutes"])
@@ -105,7 +107,9 @@ def default_workload(seed: int = 42, **changes) -> tuple[list[dict], list[dict]]
     return threads, labels
 
 
-def default_policy(model, *, agent: bool = False, seed: int = 42, **changes) -> Policy:
+def default_policy(
+    model: Model, *, agent: bool = False, seed: int = 42, **changes: Any
+) -> Policy:
     """The policy fitted to the default workload, for `model`.
 
     `model` is a known model name or a model spec, as for `fit`. `agent` gives

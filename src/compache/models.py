@@ -18,12 +18,16 @@ from .errors import ContractError
 from .optimizer.contracts import ModelSpec
 
 __all__ = [
+    "Model",
     "binds_reasoning",
     "cache_lifetimes",
     "known_models",
     "model_spec",
     "pricing",
 ]
+
+# A model as a caller names it: a known name, a spec, its fields, or a JSON file of those.
+Model = str | Path | dict | ModelSpec
 
 # A keep-warm ping and a fetch-back request each ask the model for a few tokens.
 PING_OUTPUT_TOKENS = 16
@@ -101,7 +105,7 @@ def _from_fields(fields) -> ModelSpec:
         raise ContractError(f"invalid model spec: {exc}") from exc
 
 
-def model_spec(model) -> ModelSpec:
+def model_spec(model: Model) -> ModelSpec:
     """A model spec from a known model name, a spec, a dict of its fields, or a JSON file of them."""
     if isinstance(model, ModelSpec):
         return model
@@ -120,7 +124,7 @@ def model_spec(model) -> ModelSpec:
     raise ContractError("model: expected a model name, a spec, or a path to one")
 
 
-def cache_lifetimes(model) -> tuple[ModelSpec, ...]:
+def cache_lifetimes(model: Model) -> tuple[ModelSpec, ...]:
     """A known model under each other cache lifetime its provider can be asked for.
 
     Empty for a model given as a spec: its lifetime is the caller's to state.
@@ -179,7 +183,7 @@ def drops_reasoning_on_edits(model) -> bool:
     return found is not None and (int(found[1]), int(found[2] or 0)) >= (6, 2)
 
 
-def pricing(model) -> dict | None:
+def pricing(model: Model) -> dict | None:
     """List price behind a known model name, for reports in dollars. None for a custom spec."""
     if not isinstance(model, str) or model.endswith(".json"):
         return None
