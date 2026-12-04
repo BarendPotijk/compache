@@ -58,7 +58,7 @@ compache = "compache.hermes:register"
 # What the checks in CONTRIBUTING.md run with, and CI's lint job.
 dev = [
     "pytest>=8",
-    "coverage>=7",
+    "coverage>=7.10",
     "ruff>=0.16.9,<0.17",
     "mypy>=2.3,<3",
 ]
@@ -125,11 +125,14 @@ ignore_errors = true
 testpaths = ["tests"]
 
 [tool.coverage.run]
-# What the tests reach of the installed package, branches included.
+# What the tests reach of the installed package, branches included. The three adapters
+# that need an SDK installed are left out: their tests run in CI's sdks job, which does
+# not measure, so here they would only pull the number down.
 source_pkgs = ["compache"]
 branch = true
+omit = ["*/compache/langchain.py", "*/compache/litellm.py", "*/compache/wrap.py"]
 
 [tool.coverage.report]
-# A floor, not a target: a few points under what the suite reaches without the SDKs
-# installed (90%). The adapters that need an SDK are tested in the sdks job instead.
-fail_under = 87
+# A floor, not a target. It catches a large loss, several hundred lines going untested at
+# once. It does not catch a small module losing its tests.
+fail_under = 90

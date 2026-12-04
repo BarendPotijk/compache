@@ -63,10 +63,14 @@ jobs:
         run: python -m pytest -q
       - name: Test and measure
         if: ${{ matrix.coverage }}
+        # coverage comes from the dev group, so its version is bounded in one place.
         run: |
-          python -m pip install coverage
+          python -m pip install --upgrade pip
+          python -m pip install --group dev
           python -m coverage run -m pytest -q
-          python -m coverage report
+      - name: Hold the coverage floor
+        if: ${{ matrix.coverage }}
+        run: python -m coverage report
   sdks:
     # The provider SDKs and LangChain, with compache in their request path, against a local stand-in.
     runs-on: ubuntu-latest
