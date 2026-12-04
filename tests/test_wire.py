@@ -127,6 +127,39 @@ BODIES = {
 }
 
 
+class DialectTests(unittest.TestCase):
+    """The four APIs are read and written through one set of names."""
+
+    EVERY = {"openai-chat", "anthropic", "openai-responses", "gemini"}
+    # What only some APIs have. Whoever uses one of these asks first whether it is there.
+    ONLY_SOME = {
+        # Messages that carry the reasoning they were written with, and a question that
+        # can be asked anew behind what was found for it.
+        "reasoned": {"openai-chat", "anthropic"},
+        "before_question": {"openai-chat", "anthropic"},
+        "pinned": {"openai-chat", "anthropic"},
+        # Items that can be left out whole, with one line to say so.
+        "without_calls": {"openai-responses"},
+        "with_cleared": {"openai-responses"},
+        # How a block of text is named, and how a text is written where it is not a string.
+        "text_block": {"openai-chat", "anthropic", "openai-responses"},
+        "text_value": {"gemini"},
+    }
+
+    def test_every_api_has_what_the_others_have(self):
+        has = {
+            dialect.name: {name for name in vars(dialect) if not name.startswith("_")}
+            for dialect in wire.DIALECTS
+        }
+        self.assertEqual(set(has), self.EVERY)
+        for name in sorted(set.union(*has.values())):
+            with self.subTest(name):
+                among = {api for api, names in has.items() if name in names}
+                # A name that one API lacks is an AttributeError on a live request, and only
+                # there. It belongs to all of them, or in the list above.
+                self.assertEqual(among, self.ONLY_SOME.get(name, self.EVERY))
+
+
 class ScanTests(unittest.TestCase):
     def test_every_api_is_read_as_the_same_conversation(self):
         for path, body in BODIES.items():
