@@ -2649,6 +2649,8 @@ class FailureTests(unittest.TestCase):
             with self.assertRaisesRegex(KeyError, "a fault in here"):
                 self.live.exchange(self.PATH, self.BODY, self.model.send())
         self.assertEqual(self.model.bodies, [])
+        # Counted all the same, as a proxy that answers 502 for it shows in its metrics.
+        self.assertEqual(self.live.stats["errors"], 1)
 
     def test_only_a_yes_is_strict(self):
         said = {"1": True, "true": True, "Yes": True, "on": True}
@@ -2712,42 +2714,73 @@ class FailureTests(unittest.TestCase):
                 with mock.patch.dict(os.environ, {STRICT: "1"}):
                     with self.assertRaises(KeyError):
                         go()
+                self.assertEqual(live.stats["errors"], 2)
 
-    def test_a_fault_in_applying_the_policy_counts_and_the_request_goes_out_as_written(
-        self,
-    ):
+    def test_a_fault_in_applying_the_policy_is_counted_or_raised(self):
         policy = compache.default_policy("gpt-6-luna", agent=True)
-        unapplied = mock.patch.object(
-            Live, "_apply", side_effect=KeyError("a fault in here")
-        )
+        # A fault of any kind, also one that the session below reports as a broken contract.
+        for fault in (KeyError("a fault in here"), compache.ContractError("no turn")):
+            unapplied = mock.patch.object(Live, "_apply", side_effect=fault)
+            model, live = FakeModel(), Live(policy)
+            with self.subTest(type(fault).__name__), unapplied:
+                with mock.patch.dict(os.environ, {STRICT: ""}):
+                    with self.assertLogs("compache.live", level="DEBUG") as logged:
+                        for name in ("one", "another"):
+                            send = model.send()
+                            reply = live.exchange(
+                                self.PATH, self.BODY, send, thread=name
+                            )
+                            self.assertEqual(reply.status, 200)
+                # Both went out as the application wrote them.
+                self.assertEqual(model.bodies, [self.BODY, self.BODY])
+                stats = live.stats
+                self.assertEqual((stats["errors"], stats["stood_down"]), (2, 2))
+                # A conversation loses its policy once, and each one that does is a warning.
+                levels = [record.levelname for record in logged.records]
+                self.assertEqual(levels, ["WARNING", "WARNING"])
+                strict = Live(policy)
+                with mock.patch.dict(os.environ, {STRICT: "1"}):
+                    with self.assertRaises(type(fault)):
+                        strict.exchange(self.PATH, self.BODY, model.send(), thread="t")
+                self.assertEqual(strict.stats["errors"], 1)
+
+    def test_a_request_that_fits_under_no_cut_is_refused_by_design(self):
+        from compache.optimizer.session import WorkloadAdmissionError
+
+        policy = compache.default_policy("gpt-6-luna", agent=True)
+        too_large = WorkloadAdmissionError({}, 1000, "infeasible")
         model, live = FakeModel(), Live(policy)
-        with unapplied:
-            with mock.patch.dict(os.environ, {STRICT: ""}):
-                with self.assertLogs("compache.live", level="WARNING"):
-                    reply = live.exchange(
-                        self.PATH, self.BODY, model.send(), thread="t"
-                    )
-            self.assertEqual((reply.status, model.bodies), (200, [self.BODY]))
-            stats = live.stats
-            self.assertEqual((stats["errors"], stats["stood_down"]), (1, 1))
-            with mock.patch.dict(os.environ, {STRICT: "1"}):
-                with self.assertRaises(KeyError):
-                    Live(policy).exchange(
-                        self.PATH, self.BODY, model.send(), thread="t"
-                    )
+        # No error, and not raised under strict, which the tests run with.
+        with mock.patch.object(Live, "_apply", side_effect=too_large):
+            with self.assertLogs("compache.live", level="WARNING") as logged:
+                reply = live.exchange(self.PATH, self.BODY, model.send(), thread="t")
+        self.assertEqual((reply.status, model.bodies), (200, [self.BODY]))
+        stats = live.stats
+        self.assertEqual((stats["errors"], stats["stood_down"]), (0, 1))
+        self.assertIsNone(logged.records[0].exc_info)
 
     def test_a_fault_in_taking_an_answer_counts_and_the_policy_steps_aside(self):
         policy = compache.default_policy("gpt-6-luna", agent=True)
         untaken = mock.patch(
             "compache.api.Session.complete", side_effect=KeyError("a fault in here")
         )
-        model, live = FakeModel(), Live(policy)
-        with untaken, mock.patch.dict(os.environ, {STRICT: ""}):
-            with self.assertLogs("compache.live", level="WARNING"):
-                reply = live.exchange(self.PATH, self.BODY, model.send(), thread="t")
-        self.assertEqual(reply.status, 200)
-        stats = live.stats
-        self.assertEqual((stats["errors"], stats["stood_down"]), (1, 1))
+        # The provider has answered by then: the answer is the application's, strict or not.
+        for value in ("", "1"):
+            model, live = FakeModel(), Live(policy)
+            with self.subTest(strict=value), untaken:
+                with mock.patch.dict(os.environ, {STRICT: value}):
+                    with self.assertLogs("compache.live", level="WARNING"):
+                        send = model.send()
+                        reply = live.exchange(self.PATH, self.BODY, send, thread="t")
+                self.assertEqual(reply.status, 200)
+                stats = live.stats
+                self.assertEqual((stats["errors"], stats["stood_down"]), (1, 1))
+                self.assertEqual(stats["turns"], 1)
+
+    def test_a_conversation_kept_by_the_provider_is_concluded_without_a_word(self):
+        kept = {"previous_response_id": "r1", "input": "next"}
+        with self.assertNoLogs("compache", level="DEBUG"):
+            self.live.conclude("/v1/responses", kept, thread="t")
 
 
 class ClockTests(unittest.TestCase):

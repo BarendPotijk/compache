@@ -6,4 +6,4 @@ instead of letting the request pass unchanged.
 
 import os
 
-os.environ.setdefault("COMPACHE_STRICT", "1")
+os.environ["COMPACHE_STRICT"] = "1"

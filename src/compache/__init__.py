@@ -35,6 +35,7 @@ try:
 except _metadata.PackageNotFoundError:
     # A source tree that was never installed, as under PYTHONPATH=src.
     __version__ = "0+unknown"
+del _metadata
 
 __all__ = [
     "REOPEN_INSTRUCTIONS",

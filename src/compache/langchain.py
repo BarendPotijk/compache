@@ -321,11 +321,10 @@ def middleware(live: Live | None = None):
                 body, owners = _body(request)
                 shown = live.show(_PATH, body, thread=name)
             except Exception:
+                # Raised under strict, where `Live` has counted what it raised itself.
                 if strict():
                     raise
-                logger.warning(
-                    "compache: a request was passed on unchanged", exc_info=True
-                )
+                live.failed("a request was passed on unchanged")
                 return name, request, None
             try:
                 changed = _shown(request, body, shown.body, owners)
@@ -340,9 +339,8 @@ def middleware(live: Live | None = None):
                 )
             except Exception:
                 shown.over()
-                logger.warning(
-                    "compache: a request was passed on unchanged", exc_info=True
-                )
+                if live.failed("a request was passed on unchanged"):
+                    raise
                 return name, request, None
 
         def _after(self, name, books, response):

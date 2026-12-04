@@ -47,11 +47,11 @@ from . import notes as notes_
 from . import wire
 from .agent_tools import tool_group
 from .api import Policy
-from .errors import ContractError
 from .learn import Learner
 from .models import binds_reasoning, drops_reasoning_on_edits
 from .optimizer.parts import explained, notice
 from .optimizer.recovery import REOPEN_TOOL
+from .optimizer.session import WorkloadAdmissionError
 from .quotes import Quotes, spoken
 from .record import Recorder
 from .threads import (
@@ -661,6 +661,10 @@ class _Unsent(Exception):
     """A request of the application's own could not be sent: what is wrong is for it to hear."""
 
 
+class _NotTaken(Exception):
+    """A conversation the policy does not take, by design. From there on it is only recorded."""
+
+
 def _said_wrong(result: Result) -> dict:
     """What a provider says is wrong, as an object with a message."""
     found = result.json
@@ -1060,15 +1064,16 @@ class Live:
             self._said_once.add(reason)
             logger.warning("compache: %s", message)
 
-    def _failed(self, what: str) -> None:
-        """Count the error being handled, which leaves a request without the policy, and log it.
+    def failed(self, what: str) -> bool:
+        """Count the error being handled, which lets a request go out unchanged. True to raise it.
 
-        The first error from a place in the code is a warning with its traceback, and the
-        later ones from there are at debug level: a request shape met on every call does not
-        fill the log, and another fault is not taken for it. Callers raise instead where
-        `strict()` says so.
+        That is where `strict()` says so. Otherwise it is logged: the first error from a
+        place in the code as a warning with its traceback, and the later ones from there at
+        debug level, so that a request shape met on every call does not fill the log.
         """
         self.stats["errors"] += 1
+        if strict():
+            return True
         error = sys.exc_info()[1]
         raised = error.__traceback__ if error is not None else None
         while raised is not None and raised.tb_next is not None:
@@ -1080,6 +1085,7 @@ class Live:
         level = logging.DEBUG if kind in self._said_once else logging.WARNING
         self._said_once.add(kind)
         logger.log(level, "compache: %s", what, exc_info=True)
+        return False
 
     # -- conversations -------------------------------------------------------
 
@@ -1579,9 +1585,8 @@ class Live:
             self.stats["passed_through"] += 1
             return Shown(self, path, body)
         except Exception:
-            if strict():
+            if self.failed("a request was passed on unchanged"):
                 raise
-            self._failed("a request was passed on unchanged")
             self.stats["passed_through"] += 1
             return Shown(self, path, body)
         try:
@@ -1590,9 +1595,8 @@ class Live:
                     conversation, chains, dialect, body, scan, turns, None, asks=False
                 )
             except Exception:
-                if strict():
+                if self.failed("a request was passed on unchanged"):
                     raise
-                self._failed("a request was passed on unchanged")
                 self.stats["passed_through"] += 1
                 return Shown(self, path, body)
             self.stats["calls"] += 1
@@ -1811,9 +1815,8 @@ class Live:
         except Exception:
             # A shape this does not know, or a fault in here: the application's request goes
             # out as it is, and what went wrong is counted and logged.
-            if strict():
+            if self.failed("a request was passed on unchanged"):
                 raise
-            self._failed("a request was passed on unchanged")
             self.stats["passed_through"] += 1
             return send(body)
         if _warming(body) and at is None:
@@ -1835,9 +1838,8 @@ class Live:
                     conversation, chains, dialect, body, scan, turns, send, asks
                 )
             except Exception:
-                if strict():
+                if self.failed("a request was passed on unchanged"):
                     raise
-                self._failed("a request was passed on unchanged")
                 self.stats["passed_through"] += 1
                 return send(body)
             if at is not None:
@@ -1863,9 +1865,8 @@ class Live:
             )
             outgoing = call.marked
         except Exception:
-            if strict():
+            if self.failed("a request was passed on unchanged"):
                 raise
-            self._failed("a request was passed on unchanged")
             outgoing = body
         finally:
             kept.restore(self)
@@ -1941,7 +1942,7 @@ class Live:
                 and conversation.session is not None
                 and _REOPEN in dialect.tool_names(body)
             ):
-                raise ContractError(
+                raise _NotTaken(
                     f"the application has a tool of its own named {_REOPEN}"
                 )
             conversation.last = None
@@ -1972,19 +1973,24 @@ class Live:
                     plain = self._apply(conversation, dialect, body, scan, turns)
                     self._unbind(conversation, dialect, body, plain)
             conversation.here = self._point(conversation, conversation.chain, pending)
-        except ContractError as refused:
-            # The policy does not take this conversation, as one whose application has a tool
-            # named as the policy's own is. From now on it is only recorded.
+        except (_NotTaken, WorkloadAdmissionError) as refused:
+            # By design: an application with a tool named as the policy's own, or a request
+            # that fits the model under no cut. From now on the conversation is only recorded.
             logger.warning(
                 "compache: policy not applied to a conversation: %s", refused
             )
             self._stand_down(conversation, number, now)
         except Exception:
-            # A fault in applying the policy: the conversation is only recorded from now on,
-            # and what went wrong is counted and logged.
+            # A fault in applying the policy. Under strict it is raised, and counted where the
+            # request would have been passed on. Otherwise it is counted here: the request
+            # goes out as written and the conversation is only recorded from now on, which
+            # happens once to a conversation and is a warning each time.
             if strict():
                 raise
-            self._failed("policy not applied to a conversation")
+            self.stats["errors"] += 1
+            logger.warning(
+                "compache: policy not applied to a conversation", exc_info=True
+            )
             self._stand_down(conversation, number, now)
         if conversation.session is None:
             body = plain = self._written(conversation, dialect, body)
@@ -3509,9 +3515,12 @@ class Live:
                 if pending.whole:
                     conversation.session.lost()
             except Exception:
-                if strict():
-                    raise
-                self._failed("a turn was not taken by the policy")
+                # The provider has answered, so there is nothing to hold back by raising: the
+                # answer goes to the application, and the policy steps aside from here on.
+                self.stats["errors"] += 1
+                logger.warning(
+                    "compache: a turn was not taken by the policy", exc_info=True
+                )
                 self.stats["stood_down"] += 1
                 conversation.session = conversation.lifetime = None
         self._write_turn(conversation, pending, segment, pending.ended_at)
