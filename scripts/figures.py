@@ -2,10 +2,15 @@
 """Draw the figures under docs/assets from the data files in docs/assets/data.
 
     python scripts/figures.py              # every figure
-    python scripts/figures.py breaks thread   # some of: headline, growth, keep, requests, breaks, agents, sessions, thread, openclaw, preview, live, compare, workflow
+    python scripts/figures.py breaks thread   # some of: headline, growth, keep, requests, breaks, agents, sessions, thread, openclaw, preview, live, compare, workflow, measured, billed
 
 Every figure paints its own surface and carries a light and a dark palette, so it
 reads on either GitHub theme. The palette, typeface and marks are the calculator's.
+
+The README's figures are drawn as plots instead, with `plot()`: monospace type, square
+and hatched bars, a dot grid, no card and no title inside, and the caption under the
+plot. The other figures move over one by one. `PLOT` also styles the class names the
+older figures use, so moving one is a matter of dropping its title and calling `plot()`.
 
 Where the data comes from:
     policy-grid.json   python benchmarks/docchat/run.py grid --data <fast> <mixed> <slow> --output ...
@@ -18,6 +23,7 @@ Where the data comes from:
     agents.json        python benchmarks/agents/public.py price <runs> --output ...
     agents-live.json   python benchmarks/agents/run.py report --work <folders> --figure ..., with its headings
     compare.json       python benchmarks/compare/run.py price --data <fast> <mixed> <slow> --sizes ... --output ...
+    results.json       the result tables of README.md and benchmarks/README.md, which tests/test_readme_numbers.py holds it to
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import textwrap
 from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 from pathlib import Path
@@ -76,6 +83,90 @@ def away(seconds):
     return f"{seconds} seconds" if seconds < 120 else f"{seconds // 60} minutes"
 
 
+# -- figures drawn as plots ---------------------------------------------------
+
+PLOT = """
+text{font-family:"IBM Plex Mono",ui-monospace,"SF Mono","DejaVu Sans Mono",Menlo,monospace;font-size:11px;fill:#302f2b}
+.surface{fill:#fff}.s{font-size:10.5px}.s,.t2{fill:#5f5d57}.tm{fill:#96938b}
+.h,.k{font-weight:500}.b{font-weight:600}.h{font-size:11.5px}.k{font-size:12px}.cap{font-size:11.5px;fill:#5f5d57}
+.u{font-size:10px;font-weight:500;letter-spacing:1.2px;fill:#5f5d57}
+.grid{stroke:#e3e1db}.axis{stroke:#96938b}.box{fill:none;stroke:#96938b}
+.c{fill:#2448ff}.cs{stroke:#2448ff}.n{fill:#c0beba}.ns,.gs{stroke:#96938b}.o,.ink{fill:#302f2b}.os,.inks{stroke:#302f2b}
+.cell{fill:#e3e1db}.hs{stroke:#a5a49f;stroke-width:1.2}.dg{fill:#5f5d57}.ring{stroke:#fff;stroke-width:1.5}
+.line,.ln{fill:none;stroke-linejoin:round;stroke-linecap:round}.line{stroke-width:1.5}
+.arc{fill:none;stroke-width:1.4;stroke-linecap:round}
+.halo{paint-order:stroke;stroke:#fff;stroke-width:6px;stroke-linejoin:round}
+@media (prefers-color-scheme:dark){
+text{fill:#ece9e2}.surface{fill:#0d1117}.s,.t2,.u,.cap{fill:#b5b2aa}.tm{fill:#8a877f}
+.grid{stroke:#2b2a27}.axis,.ns,.gs,.box{stroke:#8a877f}.c{fill:#5b7bff}.cs{stroke:#5b7bff}.n{fill:#55534e}
+.o,.ink{fill:#ece9e2}.os,.inks{stroke:#ece9e2}.cell{fill:#33322e}.hs{stroke:#7a7872}.dg{fill:#b5b2aa}.ring,.halo{stroke:#0d1117}
+}
+"""
+
+
+def plot(width, height, title, description, caption, body, top=0, size=None, margin=0):
+    """A figure as a plot: no card and no title inside, and its caption under it.
+
+    The surface is the colour of GitHub's page in either theme and has no edge, so on
+    GitHub it is not seen. It is still painted, so that the figure can be read where
+    the page's theme and the reader's differ. `top` cuts that many pixels off the top,
+    where an older figure had its title. `size` sets the type size of such a figure,
+    whose layout was measured for a narrower typeface. `margin` is where its marks begin.
+    """
+    foot = height + 16
+    lines = [text(margin, foot + 17 * i, line, "cap") for i, line in enumerate(caption)]
+    tall = foot - top + 17 * len(caption) - 6
+    smaller = f"text{{font-size:{size}px}}.cap{{font-size:11.5px}}" if size else ""
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{tall}" '
+        f'viewBox="0 {top} {width} {tall}" role="img" aria-labelledby="t d">\n'
+        f'<title id="t">{escape(title)}</title>\n<desc id="d">{escape(description)}</desc>\n'
+        f"<style>{PLOT}{smaller}</style>\n"
+        '<defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
+        '<line class="hs" x1="0" y1="0" x2="0" y2="5"/></pattern></defs>\n'
+        f'<rect class="surface" y="{top}" width="{width}" height="{tall}"/>\n'
+        + "\n".join(body + lines)
+        + "\n</svg>\n"
+    )
+
+
+def upright(x, y, content):
+    """The title of a y axis: one line of text turned a quarter, read from below."""
+    return f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="middle" transform="rotate(-90 {x:.1f} {y:.1f})">{escape(str(content))}</text>'
+
+
+def square(x, y, wide, tall, kind):
+    """A bar with square corners: "hatch" for the bill without compache, "c" for the bill with."""
+    look = 'fill="url(#hatch)" class="gs"' if kind == "hatch" else f'class="{kind}"'
+    return f'<rect {look} x="{x:.1f}" y="{y:.1f}" width="{max(wide, 1):.1f}" height="{tall:.1f}" rx="1"/>'
+
+
+def key(entries, y=4):
+    """A legend in one row: a small square and a name for each kind of bar."""
+    out, x = [], 1
+    for kind, label in entries:
+        out += [square(x, y, 11, 11, kind), text(x + 18, y + 9.5, label)]
+        x += 18 + 6.7 * len(label) + 26
+    return out
+
+
+def wrap(sentence):
+    """A caption as lines that fit under a figure 760 wide, in the widest of the typefaces it may fall back to."""
+    return textwrap.wrap(sentence, 104)
+
+
+def money(value):
+    return f"${value:,.3f}" if value < 0.1 else f"${value:,.2f}"
+
+
+def stride(most, steps):
+    """The distance between ticks: the smallest of 1, 2 or 5 times a power of ten that passes `most` in `steps` strides."""
+    power = Decimal(10) ** Decimal(most / steps).adjusted()
+    return float(
+        next(power * m for m in (1, 2, 5, 10) if most <= steps * float(power * m))
+    )
+
+
 # -- the headline -----------------------------------------------------------
 
 
@@ -120,40 +211,60 @@ def headline(data):
             f"{passed('none')} tests passed without, {passed('compache')} with",
         ),
     ]
-    width, height, gap = 880, 226, 40
-    panel = (width - 48 - gap) / 2
-    body = ["<style>.huge{font-size:34px;font-weight:650;letter-spacing:-1px}</style>"]
-    said = []
+    units = ("$ per 1,000 messages", "$ per task")
+    top, base = 46, 232
+    body = key([("hatch", "Without"), ("c", "With compache")])
+    said, caption = [], [f"Billed by the provider on {answers['model']}."]
     for i, (name, what, before, after, held) in enumerate(panels):
-        x0 = 24 + i * (panel + gap)
+        x0, wide = 78 + i * 380, 250
         was, now = (
             f"${v.quantize(Decimal('0.01'), ROUND_HALF_UP)}" for v in (before, after)
         )
-        body += [
-            text(x0, 36, name, "big"),
-            text(x0 + 9 * len(name) + 8, 36, what, "t2"),
-            text(x0, 86, f"{1 - after / before:.0%} less", "huge"),
-        ]
-        if i:
+        step = stride(float(before), 4)
+        places = max(0, -Decimal(str(step)).adjusted())
+        ticks = [step * j for j in range(int(-(-float(before) // step)) + 1)]
+        per = (base - top) / ticks[-1]
+        for tick in ticks:
+            at = base - tick * per
+            if tick:
+                body.append(
+                    f'<line class="grid" x1="{x0}" x2="{x0 + wide}" y1="{at:.1f}" y2="{at:.1f}"/>'
+                )
             body.append(
-                f'<line class="grid" x1="{x0 - gap / 2}" x2="{x0 - gap / 2}" y1="24" y2="{height - 24}"/>'
+                text(
+                    x0 - 10, at + 4, f"${tick:.{places}f}" if tick else "$0", "", "end"
+                )
             )
-        bars = [("n", before, was, "Without"), ("c", after, now, "With compache")]
-        for k, (cls, value, label, side) in enumerate(bars):
-            y, length = 110 + 36 * k, float(value / before) * (panel - 160)
+        body += [
+            upright(x0 - 52, (top + base) / 2, units[i]),
+            f'<line class="inks" stroke-width="1.5" x1="{x0}" x2="{x0 + wide}" y1="{base}" y2="{base}"/>',
+        ]
+        for k, (kind, value, label) in enumerate(
+            (("hatch", before, was), ("c", after, now))
+        ):
+            x, at = x0 + wide / 2 - 44 + k * 50, base - float(value) * per
             body += [
-                text(x0, y + 16, side, "b" if k else "t2"),
-                f'<path class="{cls}" d="M{x0 + 100:.1f},{y} h{length - 4:.1f} a4,4 0 0 1 4,4 v16 a4,4 0 0 1 -4,4 '
-                f'h-{length - 4:.1f} z"/>',
-                text(x0 + 100 + length + 9, y + 16.5, label, "h" if k else "t2"),
+                square(x, at, 38, base - at, kind),
+                text(x + 19, at - 7, label, "", "middle"),
             ]
-        body.append(text(x0, 204, held, "t2"))
+        body += [
+            text(x0 + wide / 2, base + 22, name, "k", "middle"),
+            text(
+                x0 + wide / 2,
+                base + 39,
+                f"{1 - after / before:.0%} less",
+                "k c",
+                "middle",
+            ),
+        ]
         said.append(f"{name}, {what}: {was} without, {now} with, {held}")
-    return svg(
-        width,
-        height,
+        caption.append(f"{name}, {what}: {held}.")
+    return plot(
+        760,
+        base + 46,
         "The same work for a lower bill",
         f"Billed by the provider on {answers['model']}. {'. '.join(said)}.",
+        caption,
         body,
     )
 
@@ -164,86 +275,77 @@ def headline(data):
 def growth(data):
     """One line per side: what each turn of a growing chat costs, with the bill of the whole chat at its end."""
     sides, turns = data["sides"], data["turns"]
-    width, height = 880, 400
-    left, right, top, bottom = 62, 214, 84, 74
-    plot, base = height - top - bottom, height - bottom
+    width, left, right, top, base = 760, 62, 490, 14, 232
     highest = max(max(side["per_turn"]) for side in sides)
-    step = next(s for s in (0.1, 0.2, 0.25, 0.5, 1.0) if highest / s <= 5.5)
+    step = stride(highest, 5.5)
     ceiling = step * -(-highest // step)
+    # One dot per turn and per half tick, so that every tick of either axis lies on a dot.
+    dx, dy = (right - left) / (turns - 1), (base - top) / round(ceiling / step) / 2
 
     def x(turn):
-        return left + (turn - 1) / (turns - 1) * (width - left - right)
+        return left + (turn - 1) / (turns - 1) * (right - left)
 
     def y(value):
-        return base - value / ceiling * plot
+        return base - value / ceiling * (base - top)
 
     first, last = sides[0]["per_turn"][0], sides[0]["per_turn"][-1]
     body = [
-        "<style>.n2s{stroke:#b5b3a9}.n2{fill:#b5b3a9}"
-        "@media (prefers-color-scheme:dark){.n2s{stroke:#66655f}.n2{fill:#66655f}}</style>",
-        text(24, 32, "What each turn costs as a chat grows", "big"),
-        text(
-            24,
-            51,
-            f"A {turns}-turn chat on {data['model']} with {data['retrieved_tokens'] / 1000:.0f}k tokens of retrieved text "
-            f"per turn, users back after {data['away_minutes']:g} minutes at the median.",
-            "t2",
-        ),
+        f'<pattern id="grid" x="{left - dx / 2:.2f}" y="{top - dy / 2:.2f}" width="{dx:.2f}" height="{dy:.2f}" '
+        f'patternUnits="userSpaceOnUse"><circle class="dg" cx="{dx / 2:.2f}" cy="{dy / 2:.2f}" r=".75"/></pattern>',
+        f'<rect fill="url(#grid)" x="{left - 2}" y="{top - 2}" width="{right - left + 4}" height="{base - top + 4}"/>',
     ]
+    places = max(2, -Decimal(str(step)).adjusted())
     for j in range(round(ceiling / step) + 1):
-        at = y(j * step)
         body.append(
-            f'<line class="{"grid" if j else "axis"}" x1="{left}" x2="{width - right}" y1="{at:.1f}" y2="{at:.1f}"/>'
-        )
-        body.append(
-            text(left - 9, at + 4, f"${j * step:.2f}" if j else "0", "tm", "end")
+            text(left - 10, y(j * step) + 4, f"${j * step:.{places}f}", "", "end")
         )
     for turn in (1, *range(5, turns + 1, 5)):
-        body.append(text(x(turn), base + 20, turn, "tm", "middle"))
-    body.append(
-        text(left + (width - left - right) / 2, base + 40, "Turn", "t2", "middle")
-    )
-    tones = {"everything": "n", "openclaw": "n2", "compache": "c"}
+        body.append(text(x(turn), base + 18, turn, "", "middle"))
+    body += [
+        f'<line class="inks" stroke-width="1.5" x1="{left}" x2="{right}" y1="{base}" y2="{base}"/>',
+        upright(left - 50, (top + base) / 2, "Cost of a turn"),
+        text(right, base + 36, "Turn", "", "end"),
+    ]
+    tones = {
+        "everything": ("inks", 1.4),
+        "openclaw": ("gs", 1.4),
+        "compache": ("cs", 2),
+    }
     said, free = [], float("-inf")
     for side in sides:
-        cls = tones[side["id"]]
+        cls, thick = tones[side["id"]]
         path = " ".join(
             f"{x(k):.1f},{y(v):.1f}" for k, v in enumerate(side["per_turn"], 1)
         )
-        body.append(f'<polyline class="line {cls}s" points="{path}"/>')
+        body.append(
+            f'<polyline class="ln {cls}" stroke-width="{thick}" points="{path}"/>'
+        )
     # A label at the end of each line, highest first, moved apart where two would touch.
     for side in sorted(sides, key=lambda s: -s["per_turn"][-1]):
-        cls, end = tones[side["id"]], y(side["per_turn"][-1])
-        ours = side["id"] == "compache"
+        end, ours = y(side["per_turn"][-1]), side["id"] == "compache"
         body.append(
-            f'<circle class="{cls} ring" cx="{x(turns):.1f}" cy="{end:.1f}" r="5"/>'
+            f'<rect class="c" x="{right - 5}" y="{end - 5:.1f}" width="10" height="10" rx="1.5"/>'
+            if ours
+            else f'<circle class="{"ink" if side["id"] == "everything" else "tm"} ring" cx="{right}" cy="{end:.1f}" r="4"/>'
         )
-        place = max(end - 2, free + 40)
+        place = max(end + 1, free + 34)
         free = place
         body += [
-            text(x(turns) + 14, place, side["name"], "h" if ours else "t2"),
-            text(
-                x(turns) + 14,
-                place + 17,
-                f"${side['total']:.2f} for the chat",
-                "h" if ours else "t2",
-            ),
+            text(right + 16, place, side["name"], "k"),
+            text(right + 16, place + 15, f"${side['total']:.2f} for the chat", "s"),
         ]
         said.append(f"{side['name']} ${side['total']:.2f} for the chat")
-    body.append(
-        text(
-            24,
-            height - 16,
-            f"Mean of {data['chats']} modeled chats at list prices. No product or provider is run.",
-            "tm",
-        )
-    )
-    return svg(
+    return plot(
         width,
-        height,
+        base + 44,
         "What each turn costs as a chat grows",
         f"Modeled cost of each turn of a {turns}-turn chat on {data['model']}. With the whole history and prompt caching "
         f"a turn goes from ${first:.2f} to ${last:.2f}. " + ". ".join(said) + ".",
+        wrap(
+            f"A {turns}-turn chat on {data['model']} with {data['retrieved_tokens'] / 1000:.0f}k tokens of retrieved text per turn, "
+            f"users back after {data['away_minutes']:g} minutes at the median. Mean of {data['chats']} modeled chats at list prices. "
+            "No product or provider is run."
+        ),
         body,
     )
 
@@ -267,16 +369,8 @@ def keep(data):
         return strip + (turns_back - 0.5) * unit
 
     body = [
-        "<style>.win{fill:#2a78d6;opacity:.13}"
-        "@media (prefers-color-scheme:dark){.win{fill:#3987e5;opacity:.24}}</style>",
-        text(24, 32, "Fit 1 · What to keep when compacting", "big"),
-        text(
-            24,
-            51,
-            f"The {data['threads']} sample chats that ship with compache: {data['turns']} labelled turns, "
-            f"{data['turns_needing_history']} of them needed something from an earlier turn.",
-            "t2",
-        ),
+        "<style>.win{fill:#2448ff;opacity:.13}"
+        "@media (prefers-color-scheme:dark){.win{fill:#5b7bff;opacity:.24}}</style>",
         text(bars, top - 30, "What a turn adds", "h"),
         text(strip, top - 30, "How far back later turns reached for it", "h"),
         f'<line class="axis" x1="{bars}" x2="{bars}" y1="{top - 14}" y2="{base}"/>',
@@ -294,7 +388,7 @@ def keep(data):
         body += [
             text(bars - 12, middle + 4, names[kind["kind"]], "b", "end"),
             f'<rect class="n" x="{bars}" y="{middle - 11}" width="{length:.1f}" height="22" '
-            f'rx="{min(3.0, length / 2):.1f}"/>',
+            f'rx="1"/>',
             text(bars + length + 9, middle - 3, f"{kind['tokens']:,} tokens", "t2"),
             text(
                 bars + length + 9,
@@ -302,7 +396,7 @@ def keep(data):
                 f"{kind['share']:.0%} of the history",
                 "tm",
             ),
-            f'<rect class="win" x="{strip}" y="{middle - 19}" width="{kept * unit:.1f}" height="38" rx="4"/>',
+            f'<rect class="win" x="{strip}" y="{middle - 19}" width="{kept * unit:.1f}" height="38" rx="1"/>',
             text(
                 labels,
                 middle + 4,
@@ -327,26 +421,28 @@ def keep(data):
         )
     foot = base + 64
     body += [
-        f'<rect class="win" x="24" y="{foot - 10}" width="22" height="12" rx="3"/>',
+        f'<rect class="win" x="24" y="{foot - 10}" width="22" height="12" rx="1"/>',
         text(52, foot, "kept window", "t2"),
         f'<circle class="c" cx="150" cy="{foot - 4}" r="5"/>',
         text(161, foot, "inside: still in the request", "t2"),
         f'<circle class="o" cx="346" cy="{foot - 4}" r="5"/>',
         text(357, foot, "outside: trimmed, fetched back when needed", "t2"),
-        text(
-            24,
-            height - 16,
-            f"With these windows {data['in_view']:.0%} of those {data['turns_needing_history']} turns still have it "
-            "in the request. The rest fetch it back, and that call is in the cost.",
-            "tm",
-        ),
     ]
-    return svg(
+    return plot(
         width,
-        height,
+        height - 28,
         "Fit 1: what to keep when compacting",
         f"On the {data['threads']} sample chats. " + ". ".join(said) + ".",
+        wrap(
+            f"Fit 1, what to keep when compacting. The {data['threads']} sample chats that ship with compache: "
+            f"{data['turns']} labelled turns, {data['turns_needing_history']} of them needed something from an earlier turn. "
+            f"With these windows {data['in_view']:.0%} of those {data['turns_needing_history']} turns still have it in the request. "
+            "The rest fetch it back, and that call is in the cost."
+        ),
         body,
+        top=56,
+        size=10,
+        margin=24,
     )
 
 
@@ -363,7 +459,7 @@ def requests(data):
     upper, pause = 230, 96
     lower, tokens = 452, 150
     waits = [t["minutes_since"] or 0 for t in turns]
-    wait_step = next(s for s in (5, 10, 20, 30, 60) if max(waits) / s <= 3.5)
+    wait_step = stride(max(waits), 3.5)
     wait_top = wait_step * -(-max(waits) // wait_step)
     full_top = 20_000 * -(-max(t["full"] for t in turns) // 20_000)
 
@@ -377,15 +473,7 @@ def requests(data):
 
     counted = {s: sum(state(i) == s for i in range(1, count)) for s in "nco"}
     body = [
-        "<style>.cut{fill:#eb6834;opacity:.09}@media (prefers-color-scheme:dark){.cut{fill:#d95926;opacity:.16}}</style>",
-        text(24, 32, "Fit 2 · When to keep the cache warm, when to compact", "big"),
-        text(
-            24,
-            51,
-            f"One {count}-turn sample chat that ships with compache, replayed with the policy fitted on the sample "
-            f"chats ({data['model']}).",
-            "t2",
-        ),
+        "<style>.cut{fill:#302f2b;opacity:.06}@media (prefers-color-scheme:dark){.cut{fill:#ece9e2;opacity:.1}}</style>",
     ]
     at = 24
     for cls, label in (
@@ -394,7 +482,7 @@ def requests(data):
         ("o", f"cache expired: the history is cut ({counted['o']})"),
     ):
         body.append(
-            f'<rect class="{cls}" x="{at}" y="66" width="10" height="10" rx="2"/>'
+            f'<rect class="{cls}" x="{at}" y="66" width="10" height="10" rx="1"/>'
         )
         body.append(text(at + 16, 75.5, label, "t2"))
         at += 6.1 * len(label) + 40
@@ -413,13 +501,13 @@ def requests(data):
         body.append(
             f'<line class="{"grid" if j else "axis"}" x1="{left}" x2="{width - right}" y1="{level:.1f}" y2="{level:.1f}"/>'
         )
-        body.append(text(left - 9, level + 4, j * wait_step, "tm", "end"))
+        body.append(text(left - 9, level + 4, f"{j * wait_step:g}", "tm", "end"))
     thick = min(20, span * 0.62)
     for i, wait in enumerate(waits):
         if i == 0:
             continue
         tall = max(1.5, min(wait, wait_top) / wait_top * pause)
-        r = min(3.0, tall / 2)
+        r = min(1.0, tall / 2)
         body.append(
             f'<path class="{state(i)}" d="M{x(i) - thick / 2:.1f},{upper} v-{tall - r:.1f} a{r:.1f},{r:.1f} 0 0 1 '
             f'{r:.1f},-{r:.1f} h{thick - 2 * r:.1f} a{r:.1f},{r:.1f} 0 0 1 {r:.1f},{r:.1f} v{tall - r:.1f} z"/>'
@@ -472,22 +560,23 @@ def requests(data):
         ),
         text(x(count - 1) + 12, level(last["sent"]) + 19, "compache sends", "tm"),
         text(left + (width - left - right) / 2, lower + 40, "Turn", "t2", "middle"),
-        text(
-            24,
-            height - 16,
-            "It never cuts while the cache is warm: a cut rewrites the prefix, and on an expired cache that prefix "
-            "has to be written again anyway.",
-            "tm",
-        ),
     ]
-    return svg(
+    return plot(
         width,
-        height,
+        height - 30,
         "Fit 2: when to keep the cache warm, when to compact",
         f"A {count}-turn chat. {counted['n']} returns came inside the cache lifetime of {minutes:g} minutes, before "
         f"{counted['c']} a ping kept the cache warm, and {counted['o']} found it expired: the history was cut on those "
         f"turns and on no other. The last request holds {last['sent']:,} tokens instead of {last['full']:,}.",
+        wrap(
+            f"Fit 2, when to keep the cache warm, when to compact. One {count}-turn sample chat that ships with compache, "
+            f"replayed with the policy fitted on the sample chats ({data['model']}). It never cuts while the cache is warm: "
+            "a cut rewrites the prefix, and on an expired cache that prefix has to be written again anyway."
+        ),
         body,
+        top=56,
+        size=10,
+        margin=24,
     )
 
 
@@ -690,7 +779,7 @@ def sessions(data):
                 at = list(zip(*(c[:count] for c in curves), strict=True))
                 lines[arm] = [(sum(v) / len(v), min(v), max(v)) for v in at]
         highest = max(v[-1][2] for v in lines.values())
-        step = next(s for s in (0.1, 0.2, 0.5, 1.0, 2.0) if highest / s <= 4.5)
+        step = stride(highest, 4.5)
         ceiling = step * -(-highest // step)
 
         def x(k, x0=x0, count=count):
@@ -794,7 +883,7 @@ def thread(data):
         "retrieval": (top + 76, 30),
         "output": (top + 130, 10),
     }
-    height = top + 190
+    height = top + 168
     marker = top + 14
     names = {"input": "Questions", "retrieval": "Retrieved text", "output": "Answers"}
     recipe = data["recipe"]
@@ -815,19 +904,6 @@ def thread(data):
     in_view = sum(t["needs"]["in_view"] for t in needing)
     unknown = sum(t["needs"] == "unknown" for t in turns)
     body = [
-        text(
-            24,
-            30,
-            "What each turn of one conversation needed from earlier turns",
-            "big",
-        ),
-        text(
-            24,
-            49,
-            f"A {count}-turn DocChat thread about a medicine label. {len(needing)} turns need something earlier, "
-            f"{count - len(needing) - unknown} need nothing, {unknown} could not be assessed.",
-            "t2",
-        ),
         '<path class="arc cs" d="M24,72 q9,-10 18,0"/>',
         text(48, 74, "needed part still in view", "t2"),
         '<path class="arc os" d="M222,72 q9,-10 18,0"/>',
@@ -868,7 +944,7 @@ def thread(data):
         )
         for t in turns:
             body.append(
-                f'<rect class="cell" x="{x(t["turn"]) - span * 0.36:.1f}" y="{y0}" width="{span * 0.72:.1f}" height="{tall}" rx="2"/>'
+                f'<rect class="cell" x="{x(t["turn"]) - span * 0.36:.1f}" y="{y0}" width="{span * 0.72:.1f}" height="{tall}" rx="1"/>'
             )
     for t in turns:
         number = t["turn"]
@@ -892,12 +968,12 @@ def thread(data):
             x1, x2, y2 = x(t["turn"]), x(source), y0 + tall / 2
             bend = min(60, 18 + 5 * (t["turn"] - source))
             body.append(
-                f'<rect class="{cls}" x="{x2 - span * 0.36:.1f}" y="{y0}" width="{span * 0.72:.1f}" height="{tall}" rx="2"/>'
+                f'<rect class="{cls}" x="{x2 - span * 0.36:.1f}" y="{y0}" width="{span * 0.72:.1f}" height="{tall}" rx="1"/>'
             )
             body.append(
                 f'<path class="arc {cls}s" d="M{x1:.1f},{marker + 5} C{x1:.1f},{marker + 5 + bend} {x2 + span * 0.9:.1f},{y2:.1f} {x2 + span * 0.36:.1f},{y2:.1f}"/>'
             )
-    return svg(
+    return plot(
         width,
         height,
         "What each turn of one conversation needed from earlier turns",
@@ -905,7 +981,15 @@ def thread(data):
         f"{len(needing)} turns need an earlier part. For {in_view} of them that part is still in view under the fitted "
         f"policy, which keeps questions and answers for a long time and retrieved text for one turn. "
         f"The other {len(needing) - in_view} fetch it back.",
+        wrap(
+            f"What each turn of one conversation needed from earlier turns. A {count}-turn DocChat thread about a medicine "
+            f"label. {len(needing)} turns need something earlier, {count - len(needing) - unknown} need nothing, "
+            f"{unknown} could not be assessed."
+        ),
         body,
+        top=52,
+        size=10,
+        margin=24,
     )
 
 
@@ -1292,6 +1376,97 @@ def workflow():
     )
 
 
+# -- the results ----------------------------------------------------------------
+
+
+def measured(data):
+    """One row per benchmark: the range of the modeled saving, and what the fit chose to keep."""
+    rows = data["measured"]
+    x0, x1, top, pitch = 320, 560, 44, 60
+    foot = top + len(rows) * pitch
+
+    def x(share):
+        return x0 + share * (x1 - x0)
+
+    body = [text(x0, 14, "SHARE OF THE BILL SAVED", "u")]
+    for tick in (0, 0.5, 1):
+        body += [
+            f'<line class="grid" x1="{x(tick)}" x2="{x(tick)}" y1="26" y2="{foot - 14}"/>',
+            text(x(tick), foot + 2, f"{tick:.0%}", "", "middle"),
+        ]
+    for i, row in enumerate(rows):
+        y = top + i * pitch
+        body += [
+            text(0, y, row["name"], "k"),
+            text(0, y + 16, row["what"], "s"),
+            square(x(row["low"]), y - 11, x(row["high"]) - x(row["low"]), 13, "c"),
+            text(x1 + 18, y, f"{row['low']:.0%} to {row['high']:.0%} less", "k"),
+            text(x0, y + 20, row["kept"], "s halo"),
+        ]
+    return plot(
+        760,
+        foot + 6,
+        "What compache was measured on",
+        ". ".join(
+            f"{r['name']}, {r['what']}: {r['low']:.0%} to {r['high']:.0%} less. {r['kept']}"
+            for r in rows
+        )
+        + ".",
+        wrap(
+            "Modeled saving against sending the whole history, on conversations the fit had not seen. A bar runs "
+            "from the smallest saving to the largest across the settings priced for each benchmark."
+        ),
+        body,
+    )
+
+
+def billed(data):
+    """One row per live workload: the hatched bar is the bill without compache, the blue one the bill with."""
+    groups = data["billed"]
+    x0, full = 310, 220
+    # The longest bar is `full` wide: the bill without compache, or the largest bill with it if one went up.
+    whole = full / max(1, *(1 + r["change"] for g in groups for r in g["rows"]))
+    body, y, said = (
+        key([("hatch", "Bill without compache"), ("c", "Bill with compache")]),
+        44,
+        [],
+    )
+    for group in groups:
+        body.append(text(0, y, group["group"], "k"))
+        y += 24
+        for row in group["rows"]:
+            change = (
+                f"{abs(row['change']):.0%} {'less' if row['change'] < 0 else 'more'}"
+            )
+            bills = f"{money(row['without'])} to {money(row['with'])}"
+            body += [
+                text(14, y, row["name"]),
+                square(x0, y - 10, whole, 12, "hatch"),
+                square(x0, y - 10, whole * (1 + row["change"]), 12, "c"),
+                text(x0 + full + 14, y, change, "k"),
+                text(x0 + full + 86, y, bills, "s"),
+            ]
+            if row["change"] > 0:
+                # Where the hatched bar ends under the blue one.
+                body.append(
+                    f'<line class="ring" x1="{x0 + whole:.1f}" x2="{x0 + whole:.1f}" y1="{y - 10}" y2="{y + 2}"/>'
+                )
+            said.append(f"{group['group']}, {row['name']}: {bills}, {change}")
+            y += 24
+        y += 8
+    return plot(
+        760,
+        y - 14,
+        "Billed by the provider: how much of the bill is left",
+        "; ".join(said) + ".",
+        wrap(
+            "Live runs, billed by the provider. A blue bar that passes the notch where its hatched one ends is "
+            "a bill that went up."
+        ),
+        body,
+    )
+
+
 FIGURES = {
     "headline": ("headline.svg", "live.json", headline),
     "growth": ("chat-growth.svg", "chat-growth.json", growth),
@@ -1307,6 +1482,8 @@ FIGURES = {
     "compare": ("compare-cost.svg", "compare.json", compare),
     "tools": ("compare-live.svg", "compare-live.json", tools),
     "workflow": ("workflow.svg", None, workflow),
+    "measured": ("results-benchmarks.svg", "results.json", measured),
+    "billed": ("results-billed.svg", "results.json", billed),
 }
 
 

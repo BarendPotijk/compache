@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="274" viewBox="0 0 760 274" role="img" aria-labelledby="t d">
+<title id="t">What compache was measured on</title>
+<desc id="d">DocChat, 30 document chats with retrieval: 43% to 89% less. Keeps questions and answers, retrieved text for one turn. BEAM, Long personal chats, no retrieval: 57% to 91% less. Keeps every user message, drops earlier assistant text. LongDS, 68 data-analysis tasks, turn building on turn: 0% to 32% less. Keeps everything in five of six cases, only tunes the pings.</desc>
+<style>
+text{font-family:"IBM Plex Mono",ui-monospace,"SF Mono","DejaVu Sans Mono",Menlo,monospace;font-size:11px;fill:#302f2b}
+.surface{fill:#fff}.s{font-size:10.5px}.s,.t2{fill:#5f5d57}.tm{fill:#96938b}
+.h,.k{font-weight:500}.b{font-weight:600}.h{font-size:11.5px}.k{font-size:12px}.cap{font-size:11.5px;fill:#5f5d57}
+.u{font-size:10px;font-weight:500;letter-spacing:1.2px;fill:#5f5d57}
+.grid{stroke:#e3e1db}.axis{stroke:#96938b}.box{fill:none;stroke:#96938b}
+.c{fill:#2448ff}.cs{stroke:#2448ff}.n{fill:#c0beba}.ns,.gs{stroke:#96938b}.o,.ink{fill:#302f2b}.os,.inks{stroke:#302f2b}
+.cell{fill:#e3e1db}.hs{stroke:#a5a49f;stroke-width:1.2}.dg{fill:#5f5d57}.ring{stroke:#fff;stroke-width:1.5}
+.line,.ln{fill:none;stroke-linejoin:round;stroke-linecap:round}.line{stroke-width:1.5}
+.arc{fill:none;stroke-width:1.4;stroke-linecap:round}
+.halo{paint-order:stroke;stroke:#fff;stroke-width:6px;stroke-linejoin:round}
+@media (prefers-color-scheme:dark){
+text{fill:#ece9e2}.surface{fill:#0d1117}.s,.t2,.u,.cap{fill:#b5b2aa}.tm{fill:#8a877f}
+.grid{stroke:#2b2a27}.axis,.ns,.gs,.box{stroke:#8a877f}.c{fill:#5b7bff}.cs{stroke:#5b7bff}.n{fill:#55534e}
+.o,.ink{fill:#ece9e2}.os,.inks{stroke:#ece9e2}.cell{fill:#33322e}.hs{stroke:#7a7872}.dg{fill:#b5b2aa}.ring,.halo{stroke:#0d1117}
+}
+</style>
+<defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hs" x1="0" y1="0" x2="0" y2="5"/></pattern></defs>
+<rect class="surface" y="0" width="760" height="274"/>
+<text x="320.0" y="14.0" class="u">SHARE OF THE BILL SAVED</text>
+<line class="grid" x1="320" x2="320" y1="26" y2="210"/>
+<text x="320.0" y="226.0" text-anchor="middle">0%</text>
+<line class="grid" x1="440.0" x2="440.0" y1="26" y2="210"/>
+<text x="440.0" y="226.0" text-anchor="middle">50%</text>
+<line class="grid" x1="560" x2="560" y1="26" y2="210"/>
+<text x="560.0" y="226.0" text-anchor="middle">100%</text>
+<text x="0.0" y="44.0" class="k">DocChat</text>
+<text x="0.0" y="60.0" class="s">30 document chats with retrieval</text>
+<rect class="c" x="423.2" y="33.0" width="110.4" height="13.0" rx="1"/>
+<text x="578.0" y="44.0" class="k">43% to 89% less</text>
+<text x="320.0" y="64.0" class="s halo">Keeps questions and answers, retrieved text for one turn</text>
+<text x="0.0" y="104.0" class="k">BEAM</text>
+<text x="0.0" y="120.0" class="s">Long personal chats, no retrieval</text>
+<rect class="c" x="456.8" y="93.0" width="81.6" height="13.0" rx="1"/>
+<text x="578.0" y="104.0" class="k">57% to 91% less</text>
+<text x="320.0" y="124.0" class="s halo">Keeps every user message, drops earlier assistant text</text>
+<text x="0.0" y="164.0" class="k">LongDS</text>
+<text x="0.0" y="180.0" class="s">68 data-analysis tasks, turn building on turn</text>
+<rect class="c" x="320.0" y="153.0" width="76.8" height="13.0" rx="1"/>
+<text x="578.0" y="164.0" class="k">0% to 32% less</text>
+<text x="320.0" y="184.0" class="s halo">Keeps everything in five of six cases, only tunes the pings</text>
+<text x="0.0" y="246.0" class="cap">Modeled saving against sending the whole history, on conversations the fit had not seen. A bar runs from</text>
+<text x="0.0" y="263.0" class="cap">the smallest saving to the largest across the settings priced for each benchmark.</text>
+</svg>

@@ -13,8 +13,6 @@ compache fits both decisions to your traces. For chatbots it learns what to keep
 
 ![Billed on Claude Haiku 5.5. Chatbot, 1,000 messages to a document chat: $2.68 without compache, $1.45 with, 125 and 135 of 208 answers right. Coding agent, a 13-prompt task in Claude Code: $0.33 without, $0.13 with, all 14 tests passed in both](docs/assets/headline.svg)
 
-<p align="center"><i>Live on Claude Haiku 5.5, as billed by the provider. <a href="#results">All results</a></i></p>
-
 [Get started](#get-started) · [Results](#results) · [Cost calculator](https://barendpotijk.github.io/compache/) · [Integrations](docs/integrations.md) · [Docs](docs/README.md)
 
 ## What it costs as a chat grows
@@ -106,6 +104,23 @@ compache wrap claude     # or codex, opencode, gemini and others
 
 ## Results
 
+### Three benchmarks
+
+![Modeled saving against sending the whole history. DocChat, 30 document chats with retrieval: 43% to 89% less. BEAM, long personal chats without retrieval: 57% to 91% less. LongDS, 68 data-analysis tasks: 0% to 32% less](docs/assets/results-benchmarks.svg)
+
+<details>
+<summary>The same numbers as a table</summary>
+
+| Benchmark | What it is | What the fit chose | Saving |
+|:--|:--|:--|--:|
+| DocChat | 30 document chats with retrieval | Keeps questions and answers, retrieved text for one turn | 43% to 89% |
+| BEAM | Long personal chats, no retrieval | Keeps every user message, drops earlier assistant text | 57% to 91% |
+| LongDS | 68 data-analysis tasks, turn building on turn | Keeps everything in five of six cases, only tunes the pings | 0% to 32% |
+
+</details>
+
+The saving is largest where most of the history is never needed again, and smallest where every turn builds on the work before it. [The benchmarks](benchmarks/README.md)
+
 ### Every integration, three kinds of users
 
 - **Law.** Reviewing a contract: long passages, back after half an hour.
@@ -135,6 +150,11 @@ Every cell is an integration test that runs with the package's tests: the SDK or
 
 Live on Claude Haiku 5.5 unless noted. Both arms passed all 14 tests on the 13-prompt task. In short Claude Code sessions, compache solved 24 of 34 issues against 26.
 
+![What the provider billed without and with compache. Document chat: 46% less per 1,000 messages, 18% less next to an app already on the 1-hour cache. Claude Code: 61% less on one task, 84% less over 16 issues in one conversation, 16% less in short sessions. Codex on GPT-6 Luna: 9% more](docs/assets/results-billed.svg)
+
+<details>
+<summary>The same numbers as a table</summary>
+
 | Workload | Without | With compache | Change in bill |
 |:--|--:|--:|--:|
 | Document chat, per 1,000 messages | $2.68 | $1.45 | 46% less |
@@ -143,6 +163,8 @@ Live on Claude Haiku 5.5 unless noted. Both arms passed all 14 tests on the 13-p
 | Claude Code, 16 issues in one conversation | $0.98 | $0.15 | 84% less |
 | Claude Code, sessions of five or six issues | $0.059 | $0.050 | 16% less |
 | Codex on GPT-6 Luna, one task in 13 prompts | $0.058 | $0.063 | ≈9% more |
+
+</details>
 
 It saves least in short sessions and where the cache outlasts the breaks: 2% to 5% on GPT-6 Luna, whose cache lasts half an hour. [Chats](benchmarks/live/README.md) · [1-hour cache and other tools](benchmarks/compare/README.md#live) · [Coding agents](benchmarks/agents/README.md#live)
 

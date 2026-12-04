@@ -245,6 +245,69 @@ class ReadmeNumbers(unittest.TestCase):
             f"it is {shares[0]}, {shares[1]} and {shares[2]} less",
         )
 
+    def test_the_result_figures_say_what_the_tables_say(self):
+        results = data("results.json")
+
+        def rows(text):
+            """The rows of the tables in a text, without header and rule, as lists of cells."""
+            return [
+                [cell.strip() for cell in line.strip("|").split("|")]
+                for line in text.splitlines()
+                if line.startswith("| ") and re.search(r"[%$]", line)
+            ]
+
+        def unlinked(cell):
+            return re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", cell)
+
+        # A bar of the benchmark figure is a row of the table folded under it, word for word, and
+        # its range is the one the benchmarks' own page gives for that benchmark.
+        front = section("### Three benchmarks")
+        measured = [
+            [r["name"], r["what"], r["kept"], f"{r['low']:.0%} to {r['high']:.0%}"]
+            for r in results["measured"]
+        ]
+        self.assertTrue(measured)
+        self.assertEqual(measured, rows(front))
+        page = (ROOT / "benchmarks" / "README.md").read_text("utf-8")
+        ranges = {unlinked(row[0]): row[-1] for row in rows(page)}
+        for name, _, _, saving in measured:
+            self.assertEqual(ranges[name], saving)
+            self.assertRegex(front, rf"{name}, [^:.]+: {saving} less")
+        # A bar of the billed figure is a row of the table under it, in the table's order.
+        billed = section("### Billed by the provider")
+        bars = [(g["group"], row) for g in results["billed"] for row in g["rows"]]
+        table = rows(billed)
+        self.assertEqual(len(bars), len(table))
+        usual = re.search(r"Live on (.+?) unless noted", billed).group(1)
+        for (group, bar), (workload, without, with_, change) in zip(bars, table):
+            # It is named as its row is: the tool, the model where the row names one, what was run.
+            tool, model = group.split(", ")
+            ran = bar["name"][0].lower() + bar["name"][1:]
+            named = tool if model == usual else f"{tool} on {model}"
+            self.assertEqual(workload, f"{named}, {ran}")
+
+            def cent(value):
+                return "0.001" if value < 0.1 else "0.01"
+
+            self.assertEqual(
+                (without, with_),
+                tuple(dollars(bar[k], cent(bar[k])) for k in ("without", "with")),
+            )
+            way = "less" if bar["change"] < 0 else "more"
+            said = f"{abs(bar['change']):.0%} {way}"
+            self.assertEqual(change.lstrip("≈"), said)
+            self.assertIn(said, billed.split("<details>")[0])
+            # The change is one the two bills can give, each being rounded to its last digit.
+            paid, was = Decimal(str(bar["with"])), Decimal(str(bar["without"]))
+            up, down = Decimal(cent(bar["with"])) / 2, Decimal(cent(bar["without"])) / 2
+            low, high = (paid - up) / (was + down) - 1, (paid + up) / (was - down) - 1
+            self.assertTrue(
+                low - Decimal("0.005")
+                <= Decimal(str(bar["change"]))
+                <= high + Decimal("0.005"),
+                bar,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
