@@ -128,3 +128,8 @@ testpaths = ["tests"]
 # What the tests reach of the installed package, branches included.
 source_pkgs = ["compache"]
 branch = true
+
+[tool.coverage.report]
+# A floor, not a target: a few points under what the suite reaches without the SDKs
+# installed (90%). The adapters that need an SDK are tested in the sdks job instead.
+fail_under = 87

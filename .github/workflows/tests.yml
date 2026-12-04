@@ -42,8 +42,10 @@ jobs:
         python-version: ['3.11', '3.12', '3.13', '3.14']
         include:
           # One cell measures what the tests reach, and holds the floor in pyproject.toml.
+          # It is the 3.14 cell because coverage measures branches there through
+          # sys.monitoring, at a fraction of what tracing costs on 3.13 and earlier.
           - os: ubuntu-latest
-            python-version: '3.13'
+            python-version: '3.14'
             coverage: true
           - os: macos-latest
             python-version: '3.13'
