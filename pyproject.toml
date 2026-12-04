@@ -93,8 +93,9 @@ python_version = "3.11"
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-# The SDKs and frameworks compache can sit in. They are the application's to install.
-module = ["httpx.*", "litellm.*", "langchain.*", "langchain_core.*", "langgraph.*", "agent.*", "hermes_cli.*"]
+# The SDKs and frameworks compache can sit in, and certifi's certificates where a Python
+# ships none. They are the application's to install.
+module = ["httpx.*", "litellm.*", "langchain.*", "langchain_core.*", "langgraph.*", "agent.*", "hermes_cli.*", "certifi"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
