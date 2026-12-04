@@ -26,6 +26,7 @@ from typing import Any, Iterable, Iterator
 
 __all__ = [
     "DIALECTS",
+    "LeftAlone",
     "Reply",
     "Scan",
     "Slot",

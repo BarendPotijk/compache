@@ -26,7 +26,7 @@ import logging
 from typing import Any
 
 from . import wire
-from .live import _AGENT_TOOL, _REOPEN, Live
+from .live import _AGENT_TOOL, _REOPEN, Live, strict
 from .wrap import async_http_client, http_client, thread
 
 __all__ = ["clients", "middleware"]
@@ -321,6 +321,8 @@ def middleware(live: Live | None = None):
                 body, owners = _body(request)
                 shown = live.show(_PATH, body, thread=name)
             except Exception:
+                if strict():
+                    raise
                 logger.warning(
                     "compache: a request was passed on unchanged", exc_info=True
                 )

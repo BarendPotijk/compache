@@ -271,6 +271,9 @@ class NameTests(unittest.TestCase):
                 self.assertEqual([name for _, name in calls], [REOPEN])
                 self.assertEqual(model.bodies[-1]["tools"], [own])
                 self.assertEqual(live.stats["reopened"], 0)
+                # The policy steps aside by contract, which is no error, and the tests run strict.
+                stats = live.stats
+                self.assertEqual((stats["stood_down"], stats["errors"]), (1, 0))
 
     def test_a_request_without_tools_does_not_keep_the_agent_from_its_policy(self):
         """A host asks for a title under the same name, with the user's own words, before the agent begins."""

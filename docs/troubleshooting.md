@@ -10,12 +10,13 @@ Start with one completed conversation. Identify the integration that forwarded i
 
 ## Requests go out unchanged
 
-Compare `passed_through` and `errors` with `calls` on the wrapped client, or in `/compache/stats` on the proxy. A request that passes through is forwarded as the application wrote it, so the application keeps working and saves nothing on that call.
+Compare `passed_through`, `stood_down` and `errors` with `calls` on the wrapped client, or in `/compache/stats` on the proxy. A request that passes through is forwarded as the application wrote it, so the application keeps working and saves nothing on that call.
 
-- **`passed_through` rises and `errors` stays at zero.** Those requests are left alone by design: not a model call, nothing to answer, signed over the body, or a conversation the provider keeps (`previous_response_id`, Anthropic's message threads). Send the full history on each turn to have a policy applied.
-- **`errors` rises.** Compache could not read a request or failed on it. The logger `compache.live` has a warning with the traceback for the first error of each kind, and a debug line for every later one. Please report it with that traceback.
+- **`passed_through` rises and `errors` stays at zero.** Those requests are left alone by design: nothing to answer, signed over the body, or a conversation the provider keeps (`previous_response_id`, Anthropic's message threads). Send the full history on each turn to have a policy applied.
+- **`stood_down` rises and `errors` stays at zero.** The policy does not take those conversations, and a warning from the logger `compache.live` says why, as for an application that has a tool of its own named `reopen`.
+- **`errors` rises.** Compache could not read or place a request, or failed while applying the policy. The logger `compache.live` has a warning with the traceback for the first error from each place in the code, and a debug line for every later one. Please report it with that traceback.
 
-To find such a failure before production, set `COMPACHE_STRICT=1` in tests and staging. The error is then raised to the caller instead of letting the request pass. Leave it unset in production.
+To find such a failure before production, set `COMPACHE_STRICT=1` in tests and staging. An error in reading a request, placing its conversation or applying the policy is then raised instead of letting the request pass: to the caller of a wrapped client, `Live` or the LangChain middleware, and as a 502 from the proxy. What goes wrong after the provider has answered is still logged and counted. Leave it unset in production.
 
 ## The fitter keeps the entire chat history
 

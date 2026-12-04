@@ -47,6 +47,7 @@ from . import notes as notes_
 from . import wire
 from .agent_tools import tool_group
 from .api import Policy
+from .errors import ContractError
 from .learn import Learner
 from .models import binds_reasoning, drops_reasoning_on_edits
 from .optimizer.parts import explained, notice
@@ -60,14 +61,20 @@ from .threads import (
     tagged,
 )
 
-__all__ = ["STRICT", "Live", "Result", "Shown"]
+__all__ = ["STRICT", "Live", "Result", "Shown", "strict"]
 
 logger = logging.getLogger(__name__)
 
 # The environment variable that makes an error in here be raised, where a request would
-# otherwise pass unchanged because of it. For tests and staging: there a request that passes
-# unchanged hides the error, and in production it is what keeps the application running.
+# otherwise go out without the policy because of it. For tests and staging: there such a
+# request hides the error, and in production it is what keeps the application running.
 STRICT = "COMPACHE_STRICT"
+
+
+def strict() -> bool:
+    """Whether errors are raised before a request goes out: `COMPACHE_STRICT` is 1, true, yes or on."""
+    return os.environ.get(STRICT, "").strip().lower() in ("1", "true", "yes", "on")
+
 
 _REOPEN = REOPEN_TOOL["function"]["name"]
 # The tool as a model in a live conversation is told about it: what a notice is, and what to do with one.
@@ -1053,21 +1060,26 @@ class Live:
             self._said_once.add(reason)
             logger.warning("compache: %s", message)
 
-    def _failed(self, what: str) -> bool:
-        """Count the error being handled, which lets a request pass unchanged, and log it.
+    def _failed(self, what: str) -> None:
+        """Count the error being handled, which leaves a request without the policy, and log it.
 
-        The first error of a kind is a warning with its traceback and the later ones are at
-        debug level, so that a request shape met on every call does not fill the log. True
-        where `COMPACHE_STRICT` is set: the caller then raises the error instead.
+        The first error from a place in the code is a warning with its traceback, and the
+        later ones from there are at debug level: a request shape met on every call does not
+        fill the log, and another fault is not taken for it. Callers raise instead where
+        `strict()` says so.
         """
         self.stats["errors"] += 1
-        if os.environ.get(STRICT):
-            return True
-        kind = f"{what}: {type(sys.exc_info()[1]).__name__}"
+        error = sys.exc_info()[1]
+        raised = error.__traceback__ if error is not None else None
+        while raised is not None and raised.tb_next is not None:
+            raised = raised.tb_next
+        where = (
+            f"{raised.tb_frame.f_code.co_filename}:{raised.tb_lineno}" if raised else ""
+        )
+        kind = f"{what}: {type(error).__name__} at {where}"
         level = logging.DEBUG if kind in self._said_once else logging.WARNING
         self._said_once.add(kind)
         logger.log(level, "compache: %s", what, exc_info=True)
-        return False
 
     # -- conversations -------------------------------------------------------
 
@@ -1567,8 +1579,9 @@ class Live:
             self.stats["passed_through"] += 1
             return Shown(self, path, body)
         except Exception:
-            if self._failed("a request was passed on unchanged"):
+            if strict():
                 raise
+            self._failed("a request was passed on unchanged")
             self.stats["passed_through"] += 1
             return Shown(self, path, body)
         try:
@@ -1577,8 +1590,9 @@ class Live:
                     conversation, chains, dialect, body, scan, turns, None, asks=False
                 )
             except Exception:
-                if self._failed("a request was passed on unchanged"):
+                if strict():
                     raise
+                self._failed("a request was passed on unchanged")
                 self.stats["passed_through"] += 1
                 return Shown(self, path, body)
             self.stats["calls"] += 1
@@ -1710,6 +1724,8 @@ class Live:
                     )
             finally:
                 conversation.lock.release()
+        except wire.LeftAlone:
+            return
         except Exception:
             logger.warning("compache: a turn was not recorded", exc_info=True)
 
@@ -1795,8 +1811,9 @@ class Live:
         except Exception:
             # A shape this does not know, or a fault in here: the application's request goes
             # out as it is, and what went wrong is counted and logged.
-            if self._failed("a request was passed on unchanged"):
+            if strict():
                 raise
+            self._failed("a request was passed on unchanged")
             self.stats["passed_through"] += 1
             return send(body)
         if _warming(body) and at is None:
@@ -1818,8 +1835,9 @@ class Live:
                     conversation, chains, dialect, body, scan, turns, send, asks
                 )
             except Exception:
-                if self._failed("a request was passed on unchanged"):
+                if strict():
                     raise
+                self._failed("a request was passed on unchanged")
                 self.stats["passed_through"] += 1
                 return send(body)
             if at is not None:
@@ -1845,8 +1863,9 @@ class Live:
             )
             outgoing = call.marked
         except Exception:
-            if self._failed("a request was passed on unchanged"):
+            if strict():
                 raise
+            self._failed("a request was passed on unchanged")
             outgoing = body
         finally:
             kept.restore(self)
@@ -1922,7 +1941,7 @@ class Live:
                 and conversation.session is not None
                 and _REOPEN in dialect.tool_names(body)
             ):
-                raise ValueError(
+                raise ContractError(
                     f"the application has a tool of its own named {_REOPEN}"
                 )
             conversation.last = None
@@ -1953,11 +1972,19 @@ class Live:
                     plain = self._apply(conversation, dialect, body, scan, turns)
                     self._unbind(conversation, dialect, body, plain)
             conversation.here = self._point(conversation, conversation.chain, pending)
-        except Exception:
-            # The policy cannot be applied here. From now on this conversation is only recorded.
+        except ContractError as refused:
+            # The policy does not take this conversation, as one whose application has a tool
+            # named as the policy's own is. From now on it is only recorded.
             logger.warning(
-                "compache: policy not applied to a conversation", exc_info=True
+                "compache: policy not applied to a conversation: %s", refused
             )
+            self._stand_down(conversation, number, now)
+        except Exception:
+            # A fault in applying the policy: the conversation is only recorded from now on,
+            # and what went wrong is counted and logged.
+            if strict():
+                raise
+            self._failed("policy not applied to a conversation")
             self._stand_down(conversation, number, now)
         if conversation.session is None:
             body = plain = self._written(conversation, dialect, body)
@@ -3482,9 +3509,9 @@ class Live:
                 if pending.whole:
                     conversation.session.lost()
             except Exception:
-                logger.warning(
-                    "compache: a turn was not taken by the policy", exc_info=True
-                )
+                if strict():
+                    raise
+                self._failed("a turn was not taken by the policy")
                 self.stats["stood_down"] += 1
                 conversation.session = conversation.lifetime = None
         self._write_turn(conversation, pending, segment, pending.ended_at)

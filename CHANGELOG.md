@@ -6,8 +6,8 @@ What changed for people who use compache. Releases up to 0.15.4 are described by
 
 ### Added
 
-- `stats["errors"]`, exported by the proxy as `compache_errors_total`: requests that went out unchanged because compache failed on them. Each is logged with its traceback. They used to pass without a word, on the same counter as requests left alone by design.
-- `COMPACHE_STRICT`: set it in tests and staging to have such an error raised instead of survived.
+- `stats["errors"]`, exported by the proxy as `compache_errors_total`: the times compache failed and left a request, or the rest of a conversation, without the policy. Each is logged with its traceback. A request that could not be read used to pass without a word, on the same counter as requests left alone by design.
+- `COMPACHE_STRICT`: set it to `1` in tests and staging to have such an error raised where it happens before a request goes out.
 - Type annotations on `fit`, `replay`, `profile`, `model_spec`, `default_policy`, `tool_group`, `wrap`, the HTTP client factories, `thread`, `Policy.load`, `save` and `session`, and `Live`.
 
 ### Changed

@@ -1,4 +1,8 @@
-"""The tests run strict: an error inside compache fails a test instead of letting a request pass."""
+"""The tests run strict.
+
+An error in reading a request, placing its conversation or applying the policy fails a test
+instead of letting the request pass unchanged.
+"""
 
 import os
 
