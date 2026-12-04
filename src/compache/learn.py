@@ -381,7 +381,7 @@ class Learner:
             # Without labels nothing can be left out, and a chat is given nothing else here.
             return
         # Where a cache's lifetime is a guess, nothing is paid to keep one alive.
-        more = {"pings": _known(spec)} if agentic else {}
+        more: dict[str, Any] = {"pings": _known(spec)} if agentic else {}
         policy = fit(kept, mine, model=_named(spec), agent=agentic, **more)
         text = json.dumps(policy.artifact, ensure_ascii=False)
         self._write(f"{key}.json", text)

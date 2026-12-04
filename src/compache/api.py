@@ -7,13 +7,15 @@ import json
 import threading
 import time
 import weakref
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 from . import agent
 from .errors import ContractError
-from .models import cache_lifetimes, model_spec, pricing
+from .models import Model, cache_lifetimes, model_spec, pricing
 from .optimizer.cache_breaks import CacheBreakChecker, CacheScope
 from .optimizer.contracts import ModelSpec, number, seconds
 from .optimizer.distribution import alive_chance
@@ -27,6 +29,7 @@ from .profile import header_size, measure, workload
 from .record import SIZES_ONLY, is_record
 from .record import load as load_record
 from .threads import (
+    Rows,
     Thread,
     cache_read_reported,
     canonical_usage,
@@ -126,15 +129,15 @@ def _observed_until(threads, given, read=None):
 
 
 def fit(
-    threads,
-    labels=None,
+    threads: Rows,
+    labels: Rows | None = None,
     *,
-    model=None,
-    system_prompt=None,
-    tools=None,
-    observed_until=None,
-    min_retention=None,
-    **options,
+    model: Model | None = None,
+    system_prompt: str | None = None,
+    tools: Iterable[dict] | None = None,
+    observed_until: str | float | None = None,
+    min_retention: float | None = None,
+    **options: Any,
 ) -> Policy:
     """Fit what to keep in view, how many keep-warm pings to send and how long the cache is to live.
 
@@ -254,7 +257,14 @@ def fit(
     return policy
 
 
-def replay(policy, threads, labels=None, *, observed_until=None, **options) -> dict:
+def replay(
+    policy: Policy | dict,
+    threads: Rows,
+    labels: Rows | None = None,
+    *,
+    observed_until: str | float | None = None,
+    **options: Any,
+) -> dict:
     """Price a fitted policy on threads it has not seen, against keeping everything.
 
     With labels the report also says how much of what those threads needed
@@ -398,10 +408,10 @@ class Policy:
         self._lock = threading.Lock()
 
     @classmethod
-    def load(cls, path) -> Policy:
+    def load(cls, path: str | Path) -> Policy:
         return cls(json.loads(Path(path).read_text("utf-8")))
 
-    def save(self, path) -> None:
+    def save(self, path: str | Path) -> None:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
@@ -687,7 +697,13 @@ class Policy:
                 lines.append(f"{saving:.0%} cheaper than keeping everything.")
         return "\n".join(lines)
 
-    def session(self, thread_id: str, *, system_prompt=None, tools=None) -> Session:
+    def session(
+        self,
+        thread_id: str,
+        *,
+        system_prompt: str | None = None,
+        tools: list | None = None,
+    ) -> Session:
         """The session of one conversation. Keep it for as long as the conversation lives."""
         with self._lock:
             # Conversations open at the same moment on a server: set up once, and in full.

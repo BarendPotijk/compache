@@ -12,19 +12,24 @@ from __future__ import annotations
 import json
 import math
 from bisect import bisect_left
+from collections.abc import Iterable
 from pathlib import Path
 from statistics import NormalDist, fmean
+from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 from .errors import ContractError
 from .labels import normalize_label
-from .models import model_spec, pricing
+from .models import Model, model_spec, pricing
 from .optimizer.contracts import DEFAULT_MIN_RETENTION, seconds
 from .optimizer.distribution import measure_cache_reads
 from .optimizer.parts import Source, placeholder
 from .record import is_record
 from .record import load as load_record
-from .threads import load_threads, read_jsonl, recorded
+from .threads import Rows, load_threads, read_jsonl, recorded
+
+if TYPE_CHECKING:
+    from .api import Policy
 
 __all__ = ["CALCULATOR_URL", "history_resent", "profile", "workload"]
 
@@ -590,7 +595,13 @@ def _named(scenario) -> dict:
 
 
 def profile(
-    threads, labels=None, *, model=None, system_prompt=None, tools=None, policy=None
+    threads: Rows,
+    labels: Rows | None = None,
+    *,
+    model: Model | None = None,
+    system_prompt: str | None = None,
+    tools: Iterable[dict] | None = None,
+    policy: Policy | str | Path | None = None,
 ) -> dict:
     """A workload profile of `threads`, with a link that opens the calculator filled in.
 

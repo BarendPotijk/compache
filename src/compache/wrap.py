@@ -28,13 +28,18 @@ import logging
 import os
 import threading
 import weakref
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 from . import wire
+from .api import Policy
+from .learn import Learner
 from .live import _LATER, Live, Result
+from .record import Recorder
 
 __all__ = ["async_http_client", "http_client", "start_pings", "thread", "wrap"]
 
@@ -55,7 +60,7 @@ _CLOSING_SECONDS = 30
 
 
 @contextmanager
-def thread(thread_id: str | None):
+def thread(thread_id: str | None) -> Iterator[None]:
     """Name the conversation that the model calls made inside this block belong to."""
     token = _thread.set(thread_id)
     try:
@@ -164,7 +169,9 @@ def _library(inner=None):
     )
 
 
-def http_client(live: Live, *, inner=None, pings: bool = True, **options):
+def http_client(
+    live: Live, *, inner: Any = None, pings: bool = True, **options: Any
+) -> Any:
     """An HTTP client that passes model calls through `live`, for anything that takes one.
 
     `inner` is the client or transport that does the sending: the SDK's own
@@ -278,7 +285,9 @@ def per_loop_transport(httpx):
     return PerLoop()
 
 
-def async_http_client(live: Live, *, inner=None, pings: bool = True, **options):
+def async_http_client(
+    live: Live, *, inner: Any = None, pings: bool = True, **options: Any
+) -> Any:
     """An async HTTP client that passes model calls through `live`.
 
     `Live` does its work on a worker thread and sends through `inner` on the
@@ -505,16 +514,16 @@ if hasattr(os, "register_at_fork"):
 
 
 def wrap(
-    client,
-    policy=None,
+    client: Any,
+    policy: Policy | str | Path | None = None,
     *,
-    record=None,
-    learn=None,
+    record: str | Path | Recorder | None = None,
+    learn: str | Path | Learner | None = None,
     sample: float = 0.0,
     notes: str = "apart",
     pings: bool = True,
     live: Live | None = None,
-):
+) -> Any:
     """The client with compache in its request path.
 
     `client` is a client of the OpenAI, Anthropic or Google GenAI SDK, sync or

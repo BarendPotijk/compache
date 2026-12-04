@@ -935,10 +935,10 @@ class Live:
 
     def __init__(
         self,
-        policy=None,
+        policy: Policy | str | Path | None = None,
         *,
-        record=None,
-        learn=None,
+        record: str | Path | Recorder | None = None,
+        learn: str | Path | Learner | None = None,
         sample: float = 0.0,
         notes: str = "apart",
         salt: str = "",
