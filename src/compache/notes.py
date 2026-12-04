@@ -316,7 +316,8 @@ def _after_value(text: str, i: int) -> int:
 
 def _members(text: str) -> list[tuple[str, int, int]]:
     """Name, start and end of every top-level member of a JSON object, in order."""
-    i, found = text.index("{") + 1, []
+    i = text.index("{") + 1
+    found: list[tuple[str, int, int]] = []
     while True:
         while text[i] in _BLANK + ",":
             i += 1

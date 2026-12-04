@@ -64,7 +64,8 @@ def default_workload(seed: int = 42, **changes) -> tuple[list[dict], list[dict]]
     for i in range(given["threads"]):
         name = f"default-{i:03d}"
         turns = max(1, min(160, round(_lognormal(rng, *given["turns"]))))
-        at, runs = _START + i * 86_400, []
+        at: float = _START + i * 86_400
+        runs = []
         for n in range(1, turns + 1):
             if n > 1:
                 at += 60 * _lognormal(rng, *given["away_minutes"])

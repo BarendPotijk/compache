@@ -40,11 +40,11 @@ class PartMeter:
         self.spec = spec
         self._count = count_part_tokens
         self._limit = max_entries
-        self._retained = {}
-        self._recent = OrderedDict()
+        self._retained: dict = {}
+        self._recent: OrderedDict = OrderedDict()
         # Host-measured blocks awaiting inclusion in the next sent view must
         # survive render passes over unrelated candidate/placeholder blocks.
-        self._observed = OrderedDict()
+        self._observed: OrderedDict = OrderedDict()
 
     def measure(self, source: Source, *, archived_in=None):
         """Return the full or archived block, including its wire and byte count."""
@@ -214,7 +214,7 @@ def estimate_input(
         matches = old is not None and old[0] == p and old[1] == wire
         if prior_is_prefix and index < len(prior.parts):
             prior_is_prefix = matches and prior.parts[index].part_id == p.part_id
-        if matches:
+        if matches and old is not None:
             # A host may refine an unchanged block's count after dispatch.
             # The refined count itself does not add input to the wire.
             retained_before += old[2]

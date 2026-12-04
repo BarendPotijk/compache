@@ -365,7 +365,7 @@ class FakeModel:
                     marked.append(len(blocks) - 1)
         head = Opening.of(body)
         if self.binds:
-            kept, at = self._bound(head[:2], blocks), []
+            kept = self._bound(head[:2], blocks)
             if len(kept) < len(blocks) and self.binds == "error":
                 return 400, {
                     "type": "error",

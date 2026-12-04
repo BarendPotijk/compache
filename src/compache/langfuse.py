@@ -636,7 +636,7 @@ def threads_from_observations(
     )
     trace_start: dict[str, str] = {}
     loose: set = set()
-    report = Counter()
+    report: Counter = Counter()
     for row in rows:
         if not isinstance(row, dict) or not row.get("startTime"):
             continue
@@ -655,7 +655,8 @@ def threads_from_observations(
             session["found"][trace].append(slim)
         elif slim.get("asked") and slim.get("said"):
             session["roots"][trace] = slim
-    threads, models = [], Counter()
+    threads = []
+    models: Counter = Counter()
     for session_id in sorted(
         sessions,
         key=lambda s: min((c["start"] for c in sessions[s]["calls"]), default=""),

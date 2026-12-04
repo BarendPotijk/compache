@@ -409,7 +409,8 @@ def prepared(
                 raise places.Unclear(
                     f"{names} say different things: set them to the same"
                 )
-            given.update({api: url for url in said.values()})
+            if said:
+                given[api] = list(said.values())[-1]
         kept = places.settled(agent.says(env, words), given, agent.files_first)
         given = {**given, **kept} if agent.files_first else {**kept, **given}
     except places.Unclear:

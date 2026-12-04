@@ -226,7 +226,8 @@ def is_record(source: Any) -> bool:
 
 def _read(file: Path, last: int | None = None) -> tuple[list[dict], int]:
     """The rows of a file, or of its last so many bytes, and how many lines of it are none."""
-    rows, others = [], 0
+    rows: list[dict] = []
+    others = 0
     if not file.is_file():
         return rows, others
     with open(file, "rb") as stream:
@@ -403,7 +404,11 @@ def load(path: str | Path) -> tuple[list[dict], list[dict]]:
         if not runs:
             continue
         first = turns[1][-1].get("bytes") or {}
-        thread = {"thread_id": name, "provenance": SIZES_ONLY, "runs": runs}
+        thread: dict[str, Any] = {
+            "thread_id": name,
+            "provenance": SIZES_ONLY,
+            "runs": runs,
+        }
         if turns[1][-1].get("task"):
             thread["task_id"] = turns[1][-1]["task"]
         if requested:
