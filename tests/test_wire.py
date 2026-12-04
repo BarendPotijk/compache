@@ -214,7 +214,8 @@ class ScanTests(unittest.TestCase):
             {"previous_response_id": "r1", "input": "next"},
             {"input": stored},
         ):
-            with self.assertRaises(ValueError):
+            # Kept by the provider: left alone by design, which is no error.
+            with self.assertRaises(wire.LeftAlone):
                 wire.OpenAIResponses.scan(kept)
 
     def test_an_instruction_inside_a_conversation_is_nobody_s_turn(self):

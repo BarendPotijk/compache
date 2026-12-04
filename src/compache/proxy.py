@@ -482,7 +482,7 @@ def serve(
             ):
                 try:
                     body = json.loads(_decoded(raw, headers.get("content-encoding")))
-                except Exception:
+                except Exception:  # noqa: BLE001
                     # Whatever is wrong with it is for the provider to say.
                     body = None
             if body is None:
@@ -545,7 +545,8 @@ def serve(
                     self._answer(
                         502, [("Content-Type", "application/json")], message.encode()
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001
+                    # The caller has gone as well: there is nobody left to tell.
                     self.close_connection = True
 
         do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = _guarded

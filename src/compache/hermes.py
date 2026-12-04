@@ -65,7 +65,8 @@ def _same_lifetime(live: Live) -> None:
         asked = (load_config_readonly().get("prompt_caching") or {}).get(
             "cache_ttl", "auto"
         )
-    except Exception:
+    except Exception:  # noqa: BLE001
+        # Hermes' own configuration, of whatever version: unread, nothing is said of it.
         return
     # Its default, "auto", moves to an hour after a conversation's first pause.
     if str(asked) != wanted:
@@ -215,7 +216,7 @@ def make(live: Live | None = None):
                 super().update_model(
                     model, context_length, base_url, api_key, provider, api_mode
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001
                 # A Hermes of another version: its threshold is not essential here.
                 self.threshold_tokens = int(
                     self.context_length * self.threshold_percent

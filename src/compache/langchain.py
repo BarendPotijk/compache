@@ -56,7 +56,8 @@ def _thread_id(request=None) -> str | None:
             from langgraph.config import get_config
 
             found = (get_config().get("configurable") or {}).get("thread_id")
-        except Exception:
+        except Exception:  # noqa: BLE001
+            # Outside a graph there is no config to ask.
             found = None
     return None if found is None else str(found)
 
@@ -87,7 +88,8 @@ def _body(request) -> tuple[dict, list]:
             tools.append(
                 tool if isinstance(tool, dict) else convert_to_openai_tool(tool)
             )
-        except Exception:
+        except Exception:  # noqa: BLE001
+            # A tool that LangChain cannot convert still has a name.
             tools.append({"type": "function", "function": {"name": str(tool)}})
     model = getattr(request.model, "model_name", None) or getattr(
         request.model, "model", None

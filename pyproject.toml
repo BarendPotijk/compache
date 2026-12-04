@@ -76,15 +76,16 @@ target-version = "py311"
 extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
-# Pyflakes, pycodestyle's errors and likely bugs. Nothing that is only a matter of style.
-select = ["E4", "E7", "E9", "F", "B"]
+# Pyflakes, pycodestyle's errors, likely bugs, and BLE: an `except Exception` that neither
+# logs nor raises. compache survives its own errors, and never without saying so.
+select = ["E4", "E7", "E9", "F", "B", "BLE"]
 # zip() without strict=: the lengths are checked where they can differ.
 ignore = ["B905"]
 
 [tool.ruff.lint.per-file-ignores]
-# The likely-bug rules are for the code that ships. Tests and benchmarks are held to Pyflakes.
-"tests/**" = ["B"]
-"benchmarks/**" = ["B"]
+# Those rules are for the code that ships. Tests and benchmarks are held to Pyflakes.
+"tests/**" = ["B", "BLE"]
+"benchmarks/**" = ["B", "BLE"]
 
 [tool.mypy]
 files = ["src/compache"]

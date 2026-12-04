@@ -29,8 +29,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import queue
 import re
+import sys
 import threading
 import time
 import uuid
@@ -58,9 +60,14 @@ from .threads import (
     tagged,
 )
 
-__all__ = ["Live", "Result", "Shown"]
+__all__ = ["STRICT", "Live", "Result", "Shown"]
 
 logger = logging.getLogger(__name__)
+
+# The environment variable that makes an error in here be raised, where a request would
+# otherwise pass unchanged because of it. For tests and staging: there a request that passes
+# unchanged hides the error, and in production it is what keeps the application running.
+STRICT = "COMPACHE_STRICT"
 
 _REOPEN = REOPEN_TOOL["function"]["name"]
 # The tool as a model in a live conversation is told about it: what a notice is, and what to do with one.
@@ -1010,6 +1017,7 @@ class Live:
                 "calls",
                 "physical_calls",
                 "passed_through",
+                "errors",
                 "turns",
                 "asked",
                 "noted",
@@ -1044,6 +1052,22 @@ class Live:
         if reason not in self._said_once:
             self._said_once.add(reason)
             logger.warning("compache: %s", message)
+
+    def _failed(self, what: str) -> bool:
+        """Count the error being handled, which lets a request pass unchanged, and log it.
+
+        The first error of a kind is a warning with its traceback and the later ones are at
+        debug level, so that a request shape met on every call does not fill the log. True
+        where `COMPACHE_STRICT` is set: the caller then raises the error instead.
+        """
+        self.stats["errors"] += 1
+        if os.environ.get(STRICT):
+            return True
+        kind = f"{what}: {type(sys.exc_info()[1]).__name__}"
+        level = logging.DEBUG if kind in self._said_once else logging.WARNING
+        self._said_once.add(kind)
+        logger.log(level, "compache: %s", what, exc_info=True)
+        return False
 
     # -- conversations -------------------------------------------------------
 
@@ -1530,13 +1554,21 @@ class Live:
         if not isinstance(body, dict):
             return Shown(self, path, body)
         dialect = wire.dialect_for(path)
+        if dialect is None:
+            self.stats["passed_through"] += 1
+            return Shown(self, path, body)
         try:
             scan = dialect.scan(body)
             turns = self._turns(scan)
             if not turns or not scan.awaiting:
                 return Shown(self, path, body)
             conversation, chains = self._taken(thread, turns, scan)
+        except wire.LeftAlone:
+            self.stats["passed_through"] += 1
+            return Shown(self, path, body)
         except Exception:
+            if self._failed("a request was passed on unchanged"):
+                raise
             self.stats["passed_through"] += 1
             return Shown(self, path, body)
         try:
@@ -1545,9 +1577,8 @@ class Live:
                     conversation, chains, dialect, body, scan, turns, None, asks=False
                 )
             except Exception:
-                logger.warning(
-                    "compache: a request was passed on unchanged", exc_info=True
-                )
+                if self._failed("a request was passed on unchanged"):
+                    raise
                 self.stats["passed_through"] += 1
                 return Shown(self, path, body)
             self.stats["calls"] += 1
@@ -1651,6 +1682,7 @@ class Live:
                     reference, search=("retrieval", "input", "output")
                 )
             except Exception:
+                logger.debug("compache: a reference was not found", exc_info=True)
                 return False
             return found.get("status") == "ok"
 
@@ -1753,12 +1785,18 @@ class Live:
             )
             turns = self._turns(scan) if scan is not None else []
             if not turns or not scan.awaiting:
-                raise ValueError("nothing here to decide on")
+                raise wire.LeftAlone("nothing here to decide on")
             scan.stream = scan.stream or wire.streams(path)
             scan.model = scan.model or wire.model_of(path)
             conversation, chains = self._taken(thread, turns, scan)
+        except wire.LeftAlone:
+            self.stats["passed_through"] += 1
+            return send(body)
         except Exception:
-            # A shape this does not know: the application's request goes out as it is.
+            # A shape this does not know, or a fault in here: the application's request goes
+            # out as it is, and what went wrong is counted and logged.
+            if self._failed("a request was passed on unchanged"):
+                raise
             self.stats["passed_through"] += 1
             return send(body)
         if _warming(body) and at is None:
@@ -1780,9 +1818,8 @@ class Live:
                     conversation, chains, dialect, body, scan, turns, send, asks
                 )
             except Exception:
-                logger.warning(
-                    "compache: a request was passed on unchanged", exc_info=True
-                )
+                if self._failed("a request was passed on unchanged"):
+                    raise
                 self.stats["passed_through"] += 1
                 return send(body)
             if at is not None:
@@ -1808,7 +1845,8 @@ class Live:
             )
             outgoing = call.marked
         except Exception:
-            logger.warning("compache: a request was passed on unchanged", exc_info=True)
+            if self._failed("a request was passed on unchanged"):
+                raise
             outgoing = body
         finally:
             kept.restore(self)
@@ -3144,6 +3182,7 @@ class Live:
                     search=("retrieval", "input", "output"),
                 )
             except Exception as error:
+                logger.debug("compache: a part was not fetched back", exc_info=True)
                 found = {"status": "error", "message": str(error)}
             pending = conversation.pending
             if pending is not None and found.get("status") == "ok":

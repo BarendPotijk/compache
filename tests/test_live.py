@@ -3,14 +3,16 @@
 import copy
 import gc
 import json
+import os
 import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import compache
 from compache import notes, wire
-from compache.live import Live, Result
+from compache.live import STRICT, Live, Result
 from compache.record import load, load_calls
 from compache.wrap import start_pings
 from fakes import NOTE_ASKED, NOTICE, FakeModel, noticed, read_stream, unmarked
@@ -216,9 +218,14 @@ class ObserveTests(unittest.TestCase):
             ("/v1/chat/completions", b"raw"),
             ("/v1/responses", {"previous_response_id": "r1", "input": "next"}),
         ):
-            self.assertEqual(live.exchange(path, body, send).json, {"ok": True})
+            # In production, that is: the tests themselves run strict.
+            with mock.patch.dict(os.environ, {STRICT: ""}):
+                self.assertEqual(live.exchange(path, body, send).json, {"ok": True})
             self.assertIs(seen[-1], body)
         self.assertEqual(live.stats["passed_through"], 5)
+        # Only the one that could not be read counts as an error. The others are left alone
+        # by design: no API of a model, nothing asked, no JSON, a conversation kept elsewhere.
+        self.assertEqual(live.stats["errors"], 1)
 
     def test_a_fit_from_the_record_of_live_traffic(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2584,6 +2591,61 @@ class ObservedTests(unittest.TestCase):
         live = Live(fitted())
         with self.assertRaisesRegex(ValueError, "already made"):
             live.observe("/v1/chat/completions", {"messages": []}, {})
+
+
+class FailureTests(unittest.TestCase):
+    """What goes wrong in here lets a request pass unchanged, and is counted and logged."""
+
+    PATH = "/v1/chat/completions"
+    BODY = {
+        "model": "gpt-6-luna",
+        "messages": [{"role": "user", "content": "Question 1?"}],
+    }
+
+    def setUp(self):
+        self.model, self.live = FakeModel(), Live()
+        self.broken = mock.patch.object(
+            wire.OpenAIChat, "scan", side_effect=KeyError("a fault in here")
+        )
+
+    def test_what_is_no_turn_of_a_conversation_passes_without_a_word(self):
+        sent = []
+
+        def send(body):
+            sent.append(body)
+            return Result(200, json={})
+
+        # A path of no API that is known here, and a request that asks nothing.
+        embedded = {"input": "words"}
+        asks_nothing = {"model": "gpt-6-luna", "messages": []}
+        with self.assertNoLogs("compache", level="DEBUG"):
+            self.live.exchange("/v1/embeddings", embedded, send)
+            self.live.exchange(self.PATH, asks_nothing, send)
+        self.assertEqual(sent, [embedded, asks_nothing])
+        stats = self.live.stats
+        self.assertEqual((stats["passed_through"], stats["errors"]), (2, 0))
+
+    def test_an_error_is_counted_and_logged_and_the_request_passes_as_written(self):
+        with mock.patch.dict(os.environ, {STRICT: ""}), self.broken:
+            with self.assertLogs("compache.live", level="DEBUG") as logged:
+                replies = [
+                    self.live.exchange(self.PATH, self.BODY, self.model.send())
+                    for _ in range(2)
+                ]
+        self.assertEqual([reply.status for reply in replies], [200, 200])
+        self.assertEqual(self.model.bodies, [self.BODY, self.BODY])
+        stats = self.live.stats
+        self.assertEqual((stats["passed_through"], stats["errors"]), (2, 2))
+        # A warning with its traceback the first time, and no more than a debug line after.
+        self.assertEqual([r.levelname for r in logged.records], ["WARNING", "DEBUG"])
+        self.assertIsInstance(logged.records[0].exc_info[1], KeyError)
+
+    def test_under_strict_the_error_is_raised_instead(self):
+        with mock.patch.dict(os.environ, {STRICT: "1"}), self.broken:
+            with self.assertRaisesRegex(KeyError, "a fault in here"):
+                self.live.exchange(self.PATH, self.BODY, self.model.send())
+        self.assertEqual(self.model.bodies, [])
+        self.assertEqual(self.live.stats["errors"], 1)
 
 
 class ClockTests(unittest.TestCase):

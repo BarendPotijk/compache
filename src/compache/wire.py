@@ -103,6 +103,13 @@ class Reply:
     reasons: bool = False
 
 
+class LeftAlone(Exception):
+    """A request that goes out as the application wrote it, by design and not by an error.
+
+    One whose conversation the provider keeps, or one that is no turn of a conversation.
+    """
+
+
 def _enclosed(held: str, base: int, per_token: float) -> int:
     """Tokens of reasoning that an enclosed text holds, at a guess. Claude and GPT, seen on 2026-11-24."""
     return max(16, round((len(held) - base) / per_token))
@@ -1385,7 +1392,7 @@ class Anthropic:
         if body.get("thread"):
             # A message thread: the provider keeps the conversation, its tools and its marks, and
             # a request carries only what is new. Nothing here may be changed.
-            raise ValueError("the conversation is kept by the provider")
+            raise LeftAlone("the conversation is kept by the provider")
         scan = Scan(model=body.get("model"), stream=body.get("stream") is True)
         scan.tools = list(body.get("tools") or ())
         system = [t for _, t in _text_parts(body.get("system"), ("system",))]
@@ -1982,7 +1989,7 @@ class OpenAIResponses:
     def scan(body: dict) -> Scan:
         if body.get("previous_response_id") or body.get("conversation"):
             # The provider holds the history. There is nothing here to decide on.
-            raise ValueError("the conversation is kept by the provider")
+            raise LeftAlone("the conversation is kept by the provider")
         scan = Scan(model=body.get("model"), stream=body.get("stream") is True)
         scan.tools = list(body.get("tools") or ())
         system = (
@@ -2043,7 +2050,7 @@ class OpenAIResponses:
                 scan.tools += item.get("tools") or ()
             elif kind == "item_reference":
                 # Part of the history is at the provider, and only its name is here.
-                raise ValueError("the conversation is kept by the provider")
+                raise LeftAlone("the conversation is kept by the provider")
         scan.system = "\n\n".join(system)
         scan.awaiting = last in ("user", "tool")
         return scan
