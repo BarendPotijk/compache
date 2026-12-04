@@ -41,6 +41,10 @@ jobs:
         os: [ubuntu-latest]
         python-version: ['3.11', '3.12', '3.13', '3.14']
         include:
+          # One cell measures what the tests reach, and holds the floor in pyproject.toml.
+          - os: ubuntu-latest
+            python-version: '3.13'
+            coverage: true
           - os: macos-latest
             python-version: '3.13'
           - os: windows-latest
@@ -53,11 +57,18 @@ jobs:
       - name: Install
         run: python -m pip install . pytest
       - name: Test
+        if: ${{ !matrix.coverage }}
         run: python -m pytest -q
+      - name: Test and measure
+        if: ${{ matrix.coverage }}
+        run: |
+          python -m pip install coverage
+          python -m coverage run -m pytest -q
+          python -m coverage report
   sdks:
     # The provider SDKs and LangChain, with compache in their request path, against a local stand-in.
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v5

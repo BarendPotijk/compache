@@ -58,6 +58,7 @@ compache = "compache.hermes:register"
 # What the checks in CONTRIBUTING.md run with, and CI's lint job.
 dev = [
     "pytest>=8",
+    "coverage>=7",
     "ruff>=0.16.9,<0.17",
     "mypy>=2.3,<3",
 ]
@@ -122,3 +123,8 @@ ignore_errors = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+# What the tests reach of the installed package, branches included.
+source_pkgs = ["compache"]
+branch = true
