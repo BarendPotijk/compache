@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import socket
 import ssl
 import tempfile
 import threading
@@ -14,7 +15,7 @@ from unittest import mock
 from compache import _tls
 from compache import proxy as proxy_module
 from compache.cli import main
-from compache.live import Live
+from compache.live import Live, Result
 from compache.proxy import _family, _thread, _Upstream, serve
 from compache.record import load
 from fakes import NOTE_ASKED, FakeModel, noticed, read_stream
@@ -296,6 +297,41 @@ class ProxyTests(unittest.TestCase):
         )
         self.assertEqual(status, 502)
         self.assertIn("compache proxy", json.loads(data)["error"]["message"])
+
+    def test_a_stream_that_breaks_off_ends_short_and_is_not_answered_twice(self):
+        class Breaking:
+            """In `Live`'s place: every call is answered by a stream that breaks off."""
+
+            def exchange(self, path, body, send, *, thread=None):
+                def events():
+                    yield b"data: one\n\n"
+                    raise TimeoutError("the provider stopped answering")
+
+                kind = [("Content-Type", "text/event-stream")]
+                return Result(200, kind, events=events())
+
+        server = serve(Breaking(), port=0, upstream="http://127.0.0.1:9", pings=False)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        asked = json.dumps(
+            {"model": "m", "messages": [{"role": "user", "content": "?"}]}
+        )
+        head = (
+            "POST /v1/chat/completions HTTP/1.1\r\nHost: proxy\r\n"
+            f"Content-Type: application/json\r\nContent-Length: {len(asked)}\r\n\r\n"
+        )
+        with self.assertLogs("compache.proxy", level="WARNING"):
+            with socket.create_connection(server.server_address, timeout=5) as caller:
+                caller.sendall((head + asked).encode())
+                got = b""
+                while more := caller.recv(65536):
+                    got += more
+        status, _, sent = got.partition(b"\r\n\r\n")
+        self.assertTrue(status.startswith(b"HTTP/1.1 200"), status)
+        # The one chunk that came, and then the connection is closed: no last chunk that
+        # would call the stream complete, and no second answer written into the first.
+        self.assertEqual(sent, b"b\r\ndata: one\n\n\r\n")
 
     def test_a_python_without_root_certificates_uses_another_bundle(self):
         other, seen = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT), []
