@@ -3,10 +3,12 @@
 import io
 import json
 import tempfile
+import tomllib
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
+import compache
 from compache.cli import main
 from compache.threads import Thread, write_threads
 
@@ -192,6 +194,12 @@ class CommandTests(unittest.TestCase):
             (self.base / "again.jsonl").read_text(),
             (self.base / "packets.jsonl").read_text(),
         )
+
+    def test_the_version_is_the_one_pyproject_declares(self):
+        project = Path(__file__).parent.parent / "pyproject.toml"
+        declared = tomllib.loads(project.read_text("utf-8"))["project"]["version"]
+        # A source tree that was never installed has no version to report.
+        self.assertIn(compache.__version__, (declared, "0+unknown"))
 
     def test_models_lists_the_price_sheet(self):
         status, out, _ = run("models")
