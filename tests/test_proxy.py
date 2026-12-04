@@ -335,7 +335,12 @@ class ProxyTests(unittest.TestCase):
 
         self.addCleanup(_tls.FOUND.update, context=_tls.FOUND["context"])
         _tls.FOUND["context"] = None
-        with mock.patch("compache.proxy.http.client.HTTPSConnection", Connection):
+        # Whatever proxy this machine sits behind, the provider is reached directly here.
+        direct = mock.patch("compache.proxy._proxy", return_value=None)
+        with (
+            direct,
+            mock.patch("compache.proxy.http.client.HTTPSConnection", Connection),
+        ):
             with mock.patch("compache._tls._other", return_value=None):
                 with self.assertRaises(ssl.SSLCertVerificationError):
                     call()
