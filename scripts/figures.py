@@ -136,7 +136,7 @@ def upright(x, y, content):
 
 
 def square(x, y, wide, tall, kind):
-    """A bar with square corners: "hatch" for the bill without compache, "c" for the bill with."""
+    """A bar with square corners: "hatch" fills it with the hatch pattern, anything else is the class of its fill."""
     look = 'fill="url(#hatch)" class="gs"' if kind == "hatch" else f'class="{kind}"'
     return f'<rect {look} x="{x:.1f}" y="{y:.1f}" width="{max(wide, 1):.1f}" height="{tall:.1f}" rx="1"/>'
 
@@ -1399,6 +1399,8 @@ def measured(data):
         f'<line class="inks" stroke-width="1.5" x1="{left}" x2="{right}" y1="{base}" y2="{base}"/>',
     ]
     wide = (right - left) / len(rows)
+    # What each benchmark is, on as many lines as its share of the width needs.
+    told = [textwrap.wrap(row["what"], int(wide / 7)) for row in rows]
     for i, row in enumerate(rows):
         middle = left + (i + 0.5) * wide
         for k, (kind, share) in enumerate((("n", row["low"]), ("c", row["high"]))):
@@ -1414,12 +1416,11 @@ def measured(data):
                 ),
             ]
         body.append(text(middle, base + 22, row["name"], "k", "middle"))
-        # What the benchmark is, under its name, on as many lines as its third of the figure needs.
-        for j, line in enumerate(textwrap.wrap(row["what"], int(wide / 7))):
+        for j, line in enumerate(told[i]):
             body.append(text(middle, base + 39 + 15 * j, line, "s", "middle"))
     return plot(
         760,
-        base + 60,
+        base + 30 + 15 * max(2, *map(len, told)),
         "What compache was measured on",
         ". ".join(
             f"{r['name']}, {r['what']}: {r['low']:.0%} to {r['high']:.0%} less. {r['kept']}"
@@ -1439,15 +1440,18 @@ def billed(data):
     """One bar per live workload: the share of the bill compache saved, or left of the line, the share it added."""
     groups = data["billed"]
     rows = [row for group in groups for row in group["rows"]]
-    whole = 240  # the length of a bar that saves the whole bill
+    rise = max(0, *(row["change"] for row in rows))
+    # The length of a bar that saves the whole bill: shorter where a bill rose so far that the bar
+    # for it, a whole bar and its label would otherwise reach the column of bills.
+    whole = min(240, 262 / (1 + rise))
     # The line the bars start from, with room on its left for the largest bill that went up.
-    x0 = 312 + whole * max(0, *(row["change"] for row in rows))
+    x0 = 312 + whole * rise
     marks, y, said = [], 50, []
     for group in groups:
         marks.append(text(0, y, group["group"], "k"))
         y += 24
         for row in group["rows"]:
-            less, long = row["change"] <= 0, whole * abs(row["change"])
+            less, long = row["change"] < 0, whole * abs(row["change"])
             change = f"{abs(row['change']):.0%} {'less' if less else 'more'}"
             bills = f"{money(row['without'])} to {money(row['with'])}"
             marks += [
@@ -1462,7 +1466,9 @@ def billed(data):
             y += 24
         y += 8
     foot = y - 20
-    body = key([("c", "Share of the bill saved"), ("n", "Bill went up")])
+    body = key(
+        [("c", "Share of the bill saved")] + [("n", "Bill went up")] * (rise > 0)
+    )
     body.append(text(760, 13.5, "Bill without, to bill with", "s", "end"))
     for share in (0.5, 1):
         at = x0 + share * whole
