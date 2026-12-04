@@ -142,7 +142,9 @@ class QuickstartTests(unittest.TestCase):
             "Answer: Ticket PKG-104 needs hinge H-772.",
         ]
         self.assertEqual(out.getvalue().splitlines(), expected)
-        self.assertIn(out.getvalue(), (ROOT / "examples" / "README.md").read_text("utf-8"))
+        self.assertIn(
+            out.getvalue(), (ROOT / "examples" / "README.md").read_text("utf-8")
+        )
 
     def test_the_app_managed_example_runs_without_a_provider(self):
         example = runpy.run_path(str(SAMPLE / "app_managed.py"))

@@ -13,7 +13,9 @@ RECALL = "Which replacement hinge did we record for ticket PKG-104?"
 def scripted_reply(body):
     """The fake model can read only the messages and tools in this request."""
     content = body["messages"][-1]["content"]
-    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+    blocks = (
+        [{"type": "text", "text": content}] if isinstance(content, str) else content
+    )
     for block in blocks:
         if block["type"] == "tool_result" and block["tool_use_id"] == "lookup_ticket":
             result = json.loads(block["content"])
@@ -50,7 +52,9 @@ def main():
                 "role": "assistant",
                 "model": body["model"],
                 "content": [reply],
-                "stop_reason": "tool_use" if reply["type"] == "tool_use" else "end_turn",
+                "stop_reason": "tool_use"
+                if reply["type"] == "tool_use"
+                else "end_turn",
                 "usage": {
                     "input_tokens": len(json.dumps(body["messages"])) // 4,
                     "output_tokens": 8,
@@ -85,9 +89,13 @@ def main():
     recall_messages = seen[first_request]["messages"]
     print(f"Application history: {len(history) // 2} user turns")
     print(f"Hinge number in original message: {'H-772' in history[0]['content']}")
-    print(f"Hinge number in recall request before reopen: {'H-772' in json.dumps(recall_messages)}")
+    print(
+        f"Hinge number in recall request before reopen: {'H-772' in json.dumps(recall_messages)}"
+    )
     print(f"Reopen calls: {live.stats['reopened']}")
-    print(f"Provider requests: {len(seen)} observed, {live.stats['physical_calls']} counted by Compache")
+    print(
+        f"Provider requests: {len(seen)} observed, {live.stats['physical_calls']} counted by Compache"
+    )
     print(f"Answer: {history[-1]['content']}")
 
 
