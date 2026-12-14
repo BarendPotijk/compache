@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="339" viewBox="0 0 760 339" role="img" aria-labelledby="t d">
 <title id="t">The same work for a lower bill</title>
-<desc id="d">Billed by the provider on Claude Haiku 5.5. Chatbot, 1,000 messages to a document chat: $2.68 without, $1.45 with, 125 answers right without, 135 with, of 208. Coding agent, a 13-prompt task in Claude Code: $0.33 without, $0.13 with, 14 of 14 tests passed without, 14 of 14 with.</desc>
+<desc id="d">Billed by the provider on Claude Haiku 5.5, prompt caching on in every run. Chatbot, a document chat, per 1,000 messages: $2.68 without, $1.45 with, 125 of 208 strictly graded answers right without, 135 with. Coding agent, a 13-prompt task in Claude Code: $0.33 without, $0.13 with, 14 of 14 tests passed without, 14 of 14 with.</desc>
 <style>
 text{font-family:"IBM Plex Mono",ui-monospace,"SF Mono","DejaVu Sans Mono",Menlo,monospace;font-size:11px;fill:#302f2b}
 .surface{fill:#fff}.s{font-size:10.5px}.s,.t2{fill:#5f5d57}.tm{fill:#96938b}
@@ -56,7 +56,7 @@ text{fill:#ece9e2}.surface{fill:#0d1117}.s,.t2,.u,.cap{fill:#b5b2aa}.tm{fill:#8a
 <text x="608.0" y="165.5" text-anchor="middle">$0.13</text>
 <text x="583.0" y="254.0" class="k" text-anchor="middle">Coding agent</text>
 <text x="583.0" y="271.0" class="k c" text-anchor="middle">61% less</text>
-<text x="0.0" y="294.0" class="cap">Billed by the provider on Claude Haiku 5.5.</text>
-<text x="0.0" y="311.0" class="cap">Chatbot, 1,000 messages to a document chat: 125 answers right without, 135 with, of 208.</text>
+<text x="0.0" y="294.0" class="cap">Billed by the provider on Claude Haiku 5.5, prompt caching on in every run.</text>
+<text x="0.0" y="311.0" class="cap">Chatbot, a document chat, per 1,000 messages: 125 of 208 strictly graded answers right without, 135 with.</text>
 <text x="0.0" y="328.0" class="cap">Coding agent, a 13-prompt task in Claude Code: 14 of 14 tests passed without, 14 of 14 with.</text>
 </svg>

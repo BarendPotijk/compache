@@ -1,71 +1,68 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="400" viewBox="0 0 880 400" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="355" viewBox="0 0 760 355" role="img" aria-labelledby="t d">
 <title id="t">The longer users are away, the more compache saves</title>
-<desc id="d">Cost per 1,000 messages of sending everything and of compache, for three return patterns. Users back after 30 seconds: everything $34 on the 5-minute cache, $28 on the 1-hour cache, compache $19 with 5-minute cache, no pings. Users back after 4 minutes: everything $143 on the 5-minute cache, $39 on the 1-hour cache, compache $24 with 5-minute cache, up to 3 pings. Users back after 30 minutes: everything $286 on the 5-minute cache, $155 on the 1-hour cache, compache $32 with 1-hour cache, up to 3 pings.</desc>
+<desc id="d">Modeled cost per 1,000 messages of the same document chats on Claude Sonnet 5.5. Users back after 30 seconds: whole history on the default cache $34.1, caching alone at its best $27.6, compache $19.4, which is 43% less and 30% less. Users back after 4 minutes: whole history on the default cache $143.3, caching alone at its best $37.2, compache $24.1, which is 83% less and 35% less. Users back after 30 minutes: whole history on the default cache $286.2, caching alone at its best $107.7, compache $32.1, which is 89% less and 70% less.</desc>
 <style>
-text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:12px;fill:#0b0b0b}
-.surface{fill:#fcfcfb;stroke:rgba(11,11,11,.1)}
-.t2{fill:#52514e}.tm{fill:#898781}.b{font-weight:600}.h{font-size:13px;font-weight:600}.big{font-size:15px;font-weight:600}
-.grid{stroke:#e1e0d9}.axis{stroke:#c3c2b7}.box{fill:none;stroke:#c3c2b7}
-.c{fill:#2a78d6}.cs{stroke:#2a78d6}.n{fill:#898781}.ns{stroke:#898781}.o{fill:#eb6834}.os{stroke:#eb6834}
-.cell{fill:#e1e0d9}.ring{stroke:#fcfcfb;stroke-width:2}.line{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.arc{fill:none;stroke-width:1.75;stroke-linecap:round}
+text{font-family:"IBM Plex Mono",ui-monospace,"SF Mono","DejaVu Sans Mono",Menlo,monospace;font-size:11px;fill:#302f2b}
+.surface{fill:#fff}.s{font-size:10.5px}.s,.t2{fill:#5f5d57}.tm{fill:#96938b}
+.h,.k{font-weight:500}.b{font-weight:600}.h{font-size:11.5px}.k{font-size:12px}.cap{font-size:11.5px;fill:#5f5d57}
+.u{font-size:10px;font-weight:500;letter-spacing:1.2px;fill:#5f5d57}
+.grid{stroke:#e3e1db}.axis{stroke:#96938b}.box{fill:none;stroke:#96938b}
+.c{fill:#2448ff}.cs{stroke:#2448ff}.n{fill:#c0beba}.ns,.gs{stroke:#96938b}.o,.ink{fill:#302f2b}.os,.inks{stroke:#302f2b}
+.cell{fill:#e3e1db}.hs{stroke:#a5a49f;stroke-width:1.2}.dg{fill:#5f5d57}.ring{stroke:#fff;stroke-width:1.5}
+.line,.ln{fill:none;stroke-linejoin:round;stroke-linecap:round}.line{stroke-width:1.5}
+.arc{fill:none;stroke-width:1.4;stroke-linecap:round}
+.halo{paint-order:stroke;stroke:#fff;stroke-width:6px;stroke-linejoin:round}
 @media (prefers-color-scheme:dark){
-text{fill:#f0efec}.surface{fill:#1a1a19;stroke:rgba(255,255,255,.1)}.t2{fill:#c3c2b7}
-.grid{stroke:#2c2c2a}.axis{stroke:#383835}.box{stroke:#52514e}
-.c{fill:#3987e5}.cs{stroke:#3987e5}.o{fill:#d95926}.os{stroke:#d95926}
-.cell{fill:#383835}.ring{stroke:#1a1a19}
+text{fill:#ece9e2}.surface{fill:#0d1117}.s,.t2,.u,.cap{fill:#b5b2aa}.tm{fill:#8a877f}
+.grid{stroke:#2b2a27}.axis,.ns,.gs,.box{stroke:#8a877f}.c{fill:#5b7bff}.cs{stroke:#5b7bff}.n{fill:#55534e}
+.o,.ink{fill:#ece9e2}.os,.inks{stroke:#ece9e2}.cell{fill:#33322e}.hs{stroke:#7a7872}.dg{fill:#b5b2aa}.ring,.halo{stroke:#0d1117}
 }
 </style>
-<rect class="surface" x=".5" y=".5" width="879" height="399" rx="10"/>
-<style>.n2{fill:#c3c2b7}@media (prefers-color-scheme:dark){.n2{fill:#5a5954}}</style>
-<text x="24.0" y="32.0" class="big">The longer users are away, the more compache saves</text>
-<text x="24.0" y="51.0" class="t2">Cost per 1,000 messages. Same document chats, Claude Sonnet 5.5, 625 messages compache had not seen.</text>
-<rect class="n" x="24" y="66" width="10" height="10" rx="2"/>
-<text x="40.0" y="75.5" class="t2">Send everything, 5-minute cache</text>
-<rect class="n2" x="260.20000000000005" y="66" width="10" height="10" rx="2"/>
-<text x="276.2" y="75.5" class="t2">Send everything, 1-hour cache</text>
-<rect class="c" x="484.00000000000006" y="66" width="10" height="10" rx="2"/>
-<text x="500.0" y="75.5" class="t2">compache</text>
-<text x="24.0" y="108.0" class="h">Users back after 30 seconds</text>
-<line class="axis" x1="24.0" x2="190.0" y1="348" y2="348"/>
-<path class="n" d="M24.0,348 v-19.4 a4,4 0 0 1 4,-4 h38 a4,4 0 0 1 4,4 v19.4 z"/>
-<text x="47.0" y="316.6" class="t2" text-anchor="middle">$34</text>
-<path class="n2" d="M84.0,348 v-14.9 a4,4 0 0 1 4,-4 h38 a4,4 0 0 1 4,4 v14.9 z"/>
-<text x="107.0" y="321.1" class="t2" text-anchor="middle">$28</text>
-<path class="c" d="M144.0,348 v-9.3 a4,4 0 0 1 4,-4 h38 a4,4 0 0 1 4,4 v9.3 z"/>
-<text x="167.0" y="326.7" class="h" text-anchor="middle">$19</text>
-<text x="204.0" y="292.0" class="h">43% less</text>
-<text x="204.0" y="307.0" class="tm">than 5-minute</text>
-<text x="204.0" y="328.0" class="h">30% less</text>
-<text x="204.0" y="343.0" class="tm">than 1-hour</text>
-<text x="24.0" y="368.0" class="tm">compache picked</text>
-<text x="24.0" y="384.0" class="t2">5-minute cache, no pings</text>
-<text x="308.0" y="108.0" class="h">Users back after 4 minutes</text>
-<line class="axis" x1="308.0" x2="474.0" y1="348" y2="348"/>
-<path class="n" d="M308.0,348 v-94.1 a4,4 0 0 1 4,-4 h38 a4,4 0 0 1 4,4 v94.1 z"/>
-<text x="331.0" y="241.9" class="t2" text-anchor="middle">$143</text>
-<path class="n2" d="M368.0,348 v-22.8 a4,4 0 0 1 4,-4 h38 a4,4 0 0 1 4,4 v22.8 z"/>
-<text x="391.0" y="313.2" class="t2" text-anchor="middle">$39</text>
-<path class="c" d="M428.0,348 v-12.5 a4,4 0 0 1 4,-4 h38 a4,4 0 0 1 4,4 v12.5 z"/>
-<text x="451.0" y="323.5" class="h" text-anchor="middle">$24</text>
-<text x="488.0" y="292.0" class="h">83% less</text>
-<text x="488.0" y="307.0" class="tm">than 5-minute</text>
-<text x="488.0" y="328.0" class="h">38% less</text>
-<text x="488.0" y="343.0" class="tm">than 1-hour</text>
-<text x="308.0" y="368.0" class="tm">compache picked</text>
-<text x="308.0" y="384.0" class="t2">5-minute cache, up to 3 pings</text>
-<text x="592.0" y="108.0" class="h">Users back after 30 minutes</text>
-<line class="axis" x1="592.0" x2="758.0" y1="348" y2="348"/>
-<path class="n" d="M592.0,348 v-192.0 a4,4 0 0 1 4,-4 h38 a4,4 0 0 1 4,4 v192.0 z"/>
-<text x="615.0" y="144.0" class="t2" text-anchor="middle">$286</text>
-<path class="n2" d="M652.0,348 v-101.9 a4,4 0 0 1 4,-4 h38 a4,4 0 0 1 4,4 v101.9 z"/>
-<text x="675.0" y="234.1" class="t2" text-anchor="middle">$155</text>
-<path class="c" d="M712.0,348 v-18.0 a4,4 0 0 1 4,-4 h38 a4,4 0 0 1 4,4 v18.0 z"/>
-<text x="735.0" y="318.0" class="h" text-anchor="middle">$32</text>
-<text x="772.0" y="292.0" class="h">89% less</text>
-<text x="772.0" y="307.0" class="tm">than 5-minute</text>
-<text x="772.0" y="328.0" class="h">79% less</text>
-<text x="772.0" y="343.0" class="tm">than 1-hour</text>
-<text x="592.0" y="368.0" class="tm">compache picked</text>
-<text x="592.0" y="384.0" class="t2">1-hour cache, up to 3 pings</text>
+<defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hs" x1="0" y1="0" x2="0" y2="5"/></pattern></defs>
+<rect class="surface" y="0" width="760" height="355"/>
+<rect fill="url(#hatch)" class="gs" x="1.0" y="4.0" width="11.0" height="11.0" rx="1"/>
+<text x="19.0" y="13.5">Whole history, default cache</text>
+<rect class="n" x="232.6" y="4.0" width="11.0" height="11.0" rx="1"/>
+<text x="250.6" y="13.5">Caching alone, at its best</text>
+<rect class="c" x="450.8" y="4.0" width="11.0" height="11.0" rx="1"/>
+<text x="468.8" y="13.5">compache</text>
+<text x="48.0" y="236.0" text-anchor="end">$0</text>
+<line class="grid" x1="58" x2="760" y1="170.0" y2="170.0"/>
+<text x="48.0" y="174.0" text-anchor="end">$100</text>
+<line class="grid" x1="58" x2="760" y1="108.0" y2="108.0"/>
+<text x="48.0" y="112.0" text-anchor="end">$200</text>
+<line class="grid" x1="58" x2="760" y1="46.0" y2="46.0"/>
+<text x="48.0" y="50.0" text-anchor="end">$300</text>
+<text x="12.0" y="139.0" text-anchor="middle" transform="rotate(-90 12.0 139.0)">$ per 1,000 messages</text>
+<line class="inks" stroke-width="1.5" x1="58" x2="760" y1="232" y2="232"/>
+<rect fill="url(#hatch)" class="gs" x="106.0" y="210.8" width="38.0" height="21.2" rx="1"/>
+<text x="125.0" y="203.8" text-anchor="middle">$34.1</text>
+<rect class="n" x="156.0" y="214.9" width="38.0" height="17.1" rx="1"/>
+<text x="175.0" y="207.9" text-anchor="middle">$27.6</text>
+<rect class="c" x="206.0" y="220.0" width="38.0" height="12.0" rx="1"/>
+<text x="225.0" y="213.0" class="k" text-anchor="middle">$19.4</text>
+<text x="175.0" y="254.0" class="k" text-anchor="middle">Back after 30 seconds</text>
+<text x="175.0" y="271.0" class="h c" text-anchor="middle">43% less than the default cache</text>
+<text x="175.0" y="287.0" class="s" text-anchor="middle">30% less than caching alone</text>
+<rect fill="url(#hatch)" class="gs" x="340.0" y="143.1" width="38.0" height="88.9" rx="1"/>
+<text x="359.0" y="136.1" text-anchor="middle">$143.3</text>
+<rect class="n" x="390.0" y="209.0" width="38.0" height="23.0" rx="1"/>
+<text x="409.0" y="202.0" text-anchor="middle">$37.2</text>
+<rect class="c" x="440.0" y="217.1" width="38.0" height="14.9" rx="1"/>
+<text x="459.0" y="210.1" class="k" text-anchor="middle">$24.1</text>
+<text x="409.0" y="254.0" class="k" text-anchor="middle">Back after 4 minutes</text>
+<text x="409.0" y="271.0" class="h c" text-anchor="middle">83% less than the default cache</text>
+<text x="409.0" y="287.0" class="s" text-anchor="middle">35% less than caching alone</text>
+<rect fill="url(#hatch)" class="gs" x="574.0" y="54.6" width="38.0" height="177.4" rx="1"/>
+<text x="593.0" y="47.6" text-anchor="middle">$286.2</text>
+<rect class="n" x="624.0" y="165.2" width="38.0" height="66.8" rx="1"/>
+<text x="643.0" y="158.2" text-anchor="middle">$107.7</text>
+<rect class="c" x="674.0" y="212.1" width="38.0" height="19.9" rx="1"/>
+<text x="693.0" y="205.1" class="k" text-anchor="middle">$32.1</text>
+<text x="643.0" y="254.0" class="k" text-anchor="middle">Back after 30 minutes</text>
+<text x="643.0" y="271.0" class="h c" text-anchor="middle">89% less than the default cache</text>
+<text x="643.0" y="287.0" class="s" text-anchor="middle">70% less than caching alone</text>
+<text x="0.0" y="310.0" class="cap">Modeled: DocChat&#x27;s held-out document chats, 625 messages, priced on Claude Sonnet 5.5 at list prices for</text>
+<text x="0.0" y="327.0" class="cap">three kinds of users. Caching alone is the cheapest of ten cache lifetime and ping settings, picked on</text>
+<text x="0.0" y="344.0" class="cap">these same chats. compache&#x27;s cost includes fetching back what it cut.</text>
 </svg>

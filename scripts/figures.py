@@ -2,7 +2,7 @@
 """Draw the figures under docs/assets from the data files in docs/assets/data.
 
     python scripts/figures.py              # every figure
-    python scripts/figures.py breaks thread   # some of: headline, growth, keep, requests, breaks, agents, sessions, thread, openclaw, preview, live, compare, workflow, measured, billed
+    python scripts/figures.py breaks thread   # some of: headline, growth, keep, requests, breaks, agents, sessions, thread, openclaw, preview, live, compare, workflow, billed
 
 Every figure paints its own surface and carries a light and a dark palette, so it
 reads on either GitHub theme. The palette, typeface and marks are the calculator's.
@@ -14,6 +14,7 @@ older figures use, so moving one is a matter of dropping its title and calling `
 
 Where the data comes from:
     policy-grid.json   python benchmarks/docchat/run.py grid --data <fast> <mixed> <slow> --output ...
+                       No figure draws it: it is behind the README's table of what the fit chose.
     thread.json        python benchmarks/docchat/run.py thread --data <build> --thread <id> --recipe ... --output ...
     openclaw.json      node scripts/openclaw_comparison.mjs --json docs/assets/data/openclaw.json
     chat-growth.json   node scripts/chat_growth.mjs --json docs/assets/data/chat-growth.json
@@ -23,7 +24,8 @@ Where the data comes from:
     agents.json        python benchmarks/agents/public.py price <runs> --output ...
     agents-live.json   python benchmarks/agents/run.py report --work <folders> --figure ..., with its headings
     compare.json       python benchmarks/compare/run.py price --data <fast> <mixed> <slow> --sizes ... --output ...
-    results.json       the result tables of README.md and benchmarks/README.md, which tests/test_readme_numbers.py holds it to
+    results.json       the live runs under "What providers billed" in README.md, which tests/test_readme_numbers.py
+                       holds to the data of the pages they come from
 """
 
 from __future__ import annotations
@@ -198,10 +200,10 @@ def headline(data):
     panels = [
         (
             "Chatbot",
-            "1,000 messages to a document chat",
+            "a document chat, per 1,000 messages",
             billed("No policy"),
             billed("Fitted on past traces"),
-            f"{right[0]} answers right without, {right[1]} with, of {answers['turns']}",
+            f"{right[0]} of {answers['turns']} strictly graded answers right without, {right[1]} with",
         ),
         (
             "Coding agent",
@@ -214,7 +216,11 @@ def headline(data):
     units = ("$ per 1,000 messages", "$ per task")
     top, base = 46, 232
     body = key([("hatch", "Without"), ("c", "With compache")])
-    said, caption = [], [f"Billed by the provider on {answers['model']}."]
+    # Without compache the application and the agent already cache: the saving is on top of that.
+    billing = (
+        f"Billed by the provider on {answers['model']}, prompt caching on in every run."
+    )
+    said, caption = [], [billing]
     for i, (name, what, before, after, held) in enumerate(panels):
         x0, wide = 78 + i * 380, 250
         was, now = (
@@ -263,7 +269,7 @@ def headline(data):
         760,
         base + 46,
         "The same work for a lower bill",
-        f"Billed by the provider on {answers['model']}. {'. '.join(said)}.",
+        f"{billing} {'. '.join(said)}.",
         caption,
         body,
     )
@@ -342,8 +348,8 @@ def growth(data):
         f"Modeled cost of each turn of a {turns}-turn chat on {data['model']}. With the whole history and prompt caching "
         f"a turn goes from ${first:.2f} to ${last:.2f}. " + ". ".join(said) + ".",
         wrap(
-            f"A {turns}-turn chat on {data['model']} with {data['retrieved_tokens'] / 1000:.0f}k tokens of retrieved text per turn, "
-            f"users back after {data['away_minutes']:g} minutes at the median. Mean of {data['chats']} modeled chats at list prices. "
+            f"Modeled: a {turns}-turn chat on {data['model']} with {data['retrieved_tokens'] / 1000:.0f}k tokens of retrieved text per "
+            f"turn, users back after {data['away_minutes']:g} minutes at the median. Mean of {data['chats']} chats at list prices. "
             "No product or provider is run."
         ),
         body,
@@ -427,6 +433,8 @@ def keep(data):
         text(161, foot, "inside: still in the request", "t2"),
         f'<circle class="o" cx="346" cy="{foot - 4}" r="5"/>',
         text(357, foot, "outside: trimmed, fetched back when needed", "t2"),
+        text(646, foot, "11", "tm", "middle"),
+        text(659, foot, "number of turns that far back", "t2"),
     ]
     return plot(
         width,
@@ -477,7 +485,7 @@ def requests(data):
     ]
     at = 24
     for cls, label in (
-        ("n", f"back in time: cache still warm ({counted['n']} turns)"),
+        ("n", f"within {minutes:g} minutes: cache still warm ({counted['n']} turns)"),
         ("c", f"longer pause: a ping kept it warm ({counted['c']})"),
         ("o", f"cache expired: the history is cut ({counted['o']})"),
     ):
@@ -642,54 +650,88 @@ def grouped(title, subtitle, legend, groups, description, size):
 
 
 def breaks(data):
-    """Three groups of columns, one per return pattern: sending everything on each cache, and compache."""
-    clocks = list(data["clocks"].values())
+    """Three bars per kind of user: the whole history on the default cache, caching alone at its best, and compache."""
+    # The kind of bar, the arm it is in the data, and what the figure calls it.
+    sides = (
+        ("hatch", "Whole history, default cache", "Whole history, default cache"),
+        ("n", "Whole history, cache kept warm", "Caching alone, at its best"),
+        ("c", "compache", "compache"),
+    )
+    clocks = data["clocks"]
+    costs = [{arm["name"]: arm["cost"] for arm in clock["arms"]} for clock in clocks]
+    left, right, top, base = 58, 760, 46, 232
+    highest = max(cost[arm] for cost in costs for _, arm, _ in sides)
+    step = stride(highest, 4)
+    places = max(0, -Decimal(str(step)).adjusted())
+    ticks = [step * j for j in range(int(-(-highest // step)) + 1)]
 
-    def everything(clock, seconds):
-        return next(
-            r["dollars_per_1000_turns"]
-            for r in clock["candidates"]
-            if r["recipe"] is None
-            and r["max_pings"] == 0
-            and r["cache_ttl_seconds"] == seconds
-        )
+    def y(value):
+        return base - value / ticks[-1] * (base - top)
 
-    groups, summary = [], []
-    for clock in clocks:
-        fitted = next(r for r in clock["candidates"] if r["fitted"])
-        ours = fitted["dollars_per_1000_turns"]
-        short, long = everything(clock, 300), everything(clock, 3600)
-        pings = fitted["max_pings"]
-        cache = "1-hour" if fitted["cache_ttl_seconds"] == 3600 else "5-minute"
-        chose = f"{cache} cache, " + (f"up to {pings} pings" if pings else "no pings")
-        groups.append(
-            {
-                "heading": f"Users back after {away(clock['median_idle_seconds'])}",
-                "columns": [("n", short), ("n2", long), ("c", ours)],
-                "beside": [
-                    (f"{1 - ours / short:.0%} less", "than 5-minute"),
-                    (f"{1 - ours / long:.0%} less", "than 1-hour"),
-                ],
-                "picked": chose,
-            }
+    def exact(value):
+        # To a tenth: the savings under a group are then the ones its three amounts give.
+        return f"${value:,.1f}"
+
+    body = key([(kind, label) for kind, _, label in sides])
+    for tick in ticks:
+        if tick:
+            body.append(
+                f'<line class="grid" x1="{left}" x2="{right}" y1="{y(tick):.1f}" y2="{y(tick):.1f}"/>'
+            )
+        body.append(
+            text(
+                left - 10,
+                y(tick) + 4,
+                f"${tick:,.{places}f}" if tick else "$0",
+                "",
+                "end",
+            )
         )
-        summary.append(
-            f"Users back after {away(clock['median_idle_seconds'])}: everything {dollars(short)} on the 5-minute cache, "
-            f"{dollars(long)} on the 1-hour cache, compache {dollars(ours)} with {chose}."
+    body += [
+        upright(12, (top + base) / 2, "$ per 1,000 messages"),
+        f'<line class="inks" stroke-width="1.5" x1="{left}" x2="{right}" y1="{base}" y2="{base}"/>',
+    ]
+    wide = (right - left) / len(clocks)
+    said = []
+    for i, (clock, cost) in enumerate(zip(clocks, costs, strict=True)):
+        middle = left + (i + 0.5) * wide
+        whole, alone, ours = (cost[arm] for _, arm, _ in sides)
+        for k, (kind, arm, _) in enumerate(sides):
+            x = middle - 69 + k * 50
+            body += [
+                square(x, y(cost[arm]), 38, base - y(cost[arm]), kind),
+                text(
+                    x + 19,
+                    y(cost[arm]) - 7,
+                    exact(cost[arm]),
+                    "k" if kind == "c" else "",
+                    "middle",
+                ),
+            ]
+        back = f"back after {away(clock['away_seconds'])}"
+        less, than = f"{1 - ours / whole:.0%} less", f"{1 - ours / alone:.0%} less"
+        body += [
+            text(middle, base + 22, back[0].upper() + back[1:], "k", "middle"),
+            text(middle, base + 39, f"{less} than the default cache", "h c", "middle"),
+            text(middle, base + 55, f"{than} than caching alone", "s", "middle"),
+        ]
+        said.append(
+            f"Users {back}: whole history on the default cache {exact(whole)}, caching alone at its best "
+            f"{exact(alone)}, compache {exact(ours)}, which is {less} and {than}"
         )
-    return grouped(
+    return plot(
+        760,
+        base + 62,
         "The longer users are away, the more compache saves",
-        f"Cost per 1,000 messages. Same document chats, {data['model_name']}, "
-        f"{clocks[0]['test_turns']:,} messages compache had not seen.",
-        (
-            ("n", "Send everything, 5-minute cache"),
-            ("n2", "Send everything, 1-hour cache"),
-            ("c", "compache"),
+        f"Modeled cost per 1,000 messages of the same document chats on {data['model']}. "
+        + ". ".join(said)
+        + ".",
+        wrap(
+            f"Modeled: DocChat's held-out document chats, {clocks[0]['turns']} messages, priced on {data['model']} at "
+            "list prices for three kinds of users. Caching alone is the cheapest of ten cache lifetime and ping "
+            "settings, picked on these same chats. compache's cost includes fetching back what it cut."
         ),
-        groups,
-        "Cost per 1,000 messages of sending everything and of compache, for three return patterns. "
-        + " ".join(summary),
-        dollars,
+        body,
     )
 
 
@@ -1379,63 +1421,6 @@ def workflow():
 # -- the results ----------------------------------------------------------------
 
 
-def measured(data):
-    """Two bars per benchmark: the saving in the setting where compache saved least, and where it saved most."""
-    rows = data["measured"]
-    left, right, top, base = 58, 760, 44, 236
-    body = key([("n", "Smallest saving"), ("c", "Largest saving")])
-
-    def y(share):
-        return base - share * (base - top)
-
-    for tick in (0, 0.25, 0.5, 0.75, 1):
-        if tick:
-            body.append(
-                f'<line class="grid" x1="{left}" x2="{right}" y1="{y(tick):.1f}" y2="{y(tick):.1f}"/>'
-            )
-        body.append(text(left - 10, y(tick) + 4, f"{tick:.0%}", "", "end"))
-    body += [
-        upright(12, (top + base) / 2, "Share of the bill saved"),
-        f'<line class="inks" stroke-width="1.5" x1="{left}" x2="{right}" y1="{base}" y2="{base}"/>',
-    ]
-    wide = (right - left) / len(rows)
-    # What each benchmark is, on as many lines as its share of the width needs.
-    told = [textwrap.wrap(row["what"], int(wide / 7)) for row in rows]
-    for i, row in enumerate(rows):
-        middle = left + (i + 0.5) * wide
-        for k, (kind, share) in enumerate((("n", row["low"]), ("c", row["high"]))):
-            x = middle - 44 + k * 50
-            body += [
-                square(x, y(share), 38, base - y(share), kind),
-                text(
-                    x + 19,
-                    y(share) - 7,
-                    f"{share:.0%}",
-                    "k" if kind == "c" else "",
-                    "middle",
-                ),
-            ]
-        body.append(text(middle, base + 22, row["name"], "k", "middle"))
-        for j, line in enumerate(told[i]):
-            body.append(text(middle, base + 39 + 15 * j, line, "s", "middle"))
-    return plot(
-        760,
-        base + 30 + 15 * max(2, *map(len, told)),
-        "What compache was measured on",
-        ". ".join(
-            f"{r['name']}, {r['what']}: {r['low']:.0%} to {r['high']:.0%} less. {r['kept']}"
-            for r in rows
-        )
-        + ".",
-        wrap(
-            "Modeled saving against sending the whole history, on conversations the fit had not seen. Each benchmark "
-            "was priced under several settings, such as how soon users return. The two bars are the setting where "
-            "compache saved least and the one where it saved most."
-        ),
-        body,
-    )
-
-
 def billed(data):
     """One bar per live workload: the share of the bill compache saved, or left of the line, the share it added."""
     groups = data["billed"]
@@ -1443,13 +1428,15 @@ def billed(data):
     rise = max(0, *(row["change"] for row in rows))
     # The length of a bar that saves the whole bill: shorter where a bill rose so far that the bar
     # for it, a whole bar and its label would otherwise reach the column of bills.
-    whole = min(240, 262 / (1 + rise))
-    # The line the bars start from, with room on its left for the largest bill that went up.
-    x0 = 312 + whole * rise
+    whole = min(220, 240 / (1 + rise))
+    # The line the bars start from: right of the longest name of a workload, with room on its
+    # left for the largest bill that went up.
+    x0 = 334 + whole * rise
     marks, y, said = [], 50, []
     for group in groups:
         marks.append(text(0, y, group["group"], "k"))
         y += 24
+        told = []
         for row in group["rows"]:
             less, long = row["change"] < 0, whole * abs(row["change"])
             change = f"{abs(row['change']):.0%} {'less' if less else 'more'}"
@@ -1462,8 +1449,9 @@ def billed(data):
                 text(x0 + (long if less else 0) + 10, y, change, "k halo"),
                 text(760, y, bills, "s", "end"),
             ]
-            said.append(f"{group['group']}, {row['name']}: {bills}, {change}")
+            told.append(f"{row['name']}, {bills}, {change}")
             y += 24
+        said.append(f"{group['group']}: {'; '.join(told)}")
         y += 8
     foot = y - 20
     body = key(
@@ -1484,10 +1472,10 @@ def billed(data):
         760,
         foot + 22,
         "Billed by the provider: how much of the bill compache saved",
-        "; ".join(said) + ".",
+        ". ".join(said) + ".",
         wrap(
-            "Live runs, billed by the provider. A bar is the difference between the bill without compache and the "
-            "bill with it, as a share of the bill without."
+            "Billed by the provider: the same conversations or tasks without and with compache. A bar is the "
+            "share of the bill it took off. Chat bills are per 1,000 messages, agent bills per task or session."
         ),
         body,
     )
@@ -1498,7 +1486,7 @@ FIGURES = {
     "growth": ("chat-growth.svg", "chat-growth.json", growth),
     "keep": ("fit-keep.svg", "keep.json", keep),
     "requests": ("requests.svg", "requests.json", requests),
-    "breaks": ("breaks-cost.svg", "policy-grid.json", breaks),
+    "breaks": ("breaks-cost.svg", "compare.json", breaks),
     "agents": ("agents-cost.svg", "agents.json", agents),
     "sessions": ("agents-live.svg", "agents-live.json", sessions),
     "thread": ("thread-dependencies.svg", "thread.json", thread),
@@ -1508,7 +1496,6 @@ FIGURES = {
     "compare": ("compare-cost.svg", "compare.json", compare),
     "tools": ("compare-live.svg", "compare-live.json", tools),
     "workflow": ("workflow.svg", None, workflow),
-    "measured": ("results-benchmarks.svg", "results.json", measured),
     "billed": ("results-billed.svg", "results.json", billed),
 }
 

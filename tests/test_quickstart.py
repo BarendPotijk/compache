@@ -30,10 +30,11 @@ class QuickstartTests(unittest.TestCase):
         )
 
     def test_the_readme_shows_what_the_fit_prints(self):
-        readme = (ROOT / "README.md").read_text("utf-8")
+        # The front page breaks the longest lines in two, as a terminal narrower than they are does.
+        readme = " ".join((ROOT / "README.md").read_text("utf-8").split())
         guide = (ROOT / "docs" / "guide.md").read_text("utf-8")
         for line in self.policy.describe().splitlines():
-            self.assertIn(line, readme)
+            self.assertIn(" ".join(line.split()), readme)
             self.assertIn(line, guide)
         summary = self.policy.summary
         self.assertEqual(
