@@ -95,14 +95,15 @@ def running(pids: list[int], within: float = 3.0) -> list[int]:
         time.sleep(0.05)
 
 
-def written(path: Path, within: float = 10.0, driver=None) -> list[int]:
-    """The PIDs a fake process wrote, once it has."""
+def written(path: Path, within: float = 10.0, driver=None, log=None) -> list[int]:
+    """The PIDs a fake process wrote, once it has. `log` is what the runner said, for a failure."""
     until = time.monotonic() + within
     while not path.exists():
         if time.monotonic() > until or (
             driver is not None and driver.poll() is not None
         ):
-            raise AssertionError(f"no PIDs at {path}")
+            said = log.read_text(errors="replace") if log and log.exists() else ""
+            raise AssertionError(f"no PIDs at {path} after {within:g} s\n{said}")
         time.sleep(0.05)
     return [int(pid) for pid in path.read_text().split()]
 
@@ -127,6 +128,9 @@ def kill(path: Path) -> None:
             pass
 
 
+@unittest.skipUnless(
+    hasattr(os, "killpg"), "the benchmark runs agents in POSIX process groups"
+)
 class AgentBenchmarkProcessTests(unittest.TestCase):
     def setUp(self):
         made = tempfile.TemporaryDirectory()
@@ -219,7 +223,8 @@ class AgentBenchmarkProcessTests(unittest.TestCase):
                 work = self.folder / number.name
                 pids = work / "runs" / "claude-none-1-0" / "home" / "pids"
                 self.addCleanup(kill, pids)
-                said = open(self.folder / f"{number.name}.log", "wb")
+                log = self.folder / f"{number.name}.log"
+                said = open(log, "wb")
                 self.addCleanup(said.close)
                 driver = subprocess.Popen(
                     [sys.executable, str(driver_code), str(AGENTS / "run.py"), "play"]
@@ -246,7 +251,8 @@ class AgentBenchmarkProcessTests(unittest.TestCase):
                 self.addCleanup(
                     lambda d=driver: d.poll() is None and os.killpg(d.pid, 9)
                 )
-                started = written(pids, within=20, driver=driver)
+                # A hosted runner can take a long time to start the runner and its provider.
+                started = written(pids, within=90, driver=driver, log=log)
                 driver.send_signal(number)
                 driver.wait(timeout=15)
                 self.assertEqual(running(started), [])
