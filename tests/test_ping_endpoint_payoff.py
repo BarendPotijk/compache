@@ -1,4 +1,9 @@
-"""Marginal idle economics across expiry, lookup reachability and tool rounds."""
+"""What a ping saves in `plan_distribution_idle`.
+
+Only a return after the cache would have expired, and while the ping's refresh still holds, gains
+from it, and only by the share of the prefix that return's request can read
+(`next_endpoint_reuse_fraction`). Later model calls in the turn read a warm cache either way.
+"""
 
 import copy
 import unittest

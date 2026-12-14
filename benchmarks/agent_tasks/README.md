@@ -1,4 +1,6 @@
-# A single task with delegated reviews
+# Release audits with subagents
+
+Whether a policy fitted by tool beats one pooled across tools when a parent agent delegates to workers, modeled offline on synthetic tasks. For coding agents on live calls, see [Agents](../agents/README.md).
 
 Each synthetic task audits a release. The parent reads a specification, searches files, delegates reviews and waits for external checks. Each review worker issues its own model calls within the parent's wait. The parent's next request receives only the worker's result. The steps contain timestamps, result sizes and explicit IDs of earlier results the modeled reply requires.
 

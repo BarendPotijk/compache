@@ -26,8 +26,14 @@ from typing import Any, Iterable, Iterator
 
 from . import _tls
 from .errors import ContractError
-from .langfuse import threads_from_observations
-from .otel import _attributes, _buckets, _fields, _time, _with_system
+from ._observations import (
+    _attributes,
+    _buckets,
+    _fields,
+    _time,
+    _with_system,
+    threads_from_observations,
+)
 from .threads import canonical_usage
 
 __all__ = ["fetch", "pull", "rows_from_traces", "threads_from_traces"]
@@ -49,7 +55,13 @@ _SERVED = {"TRACKING_STORE", "ARCHIVE_REPO"}
 
 def _send(url: str, headers: dict, timeout: float, body: bytes | None = None):
     """One request, a POST when it has a body: the status, the headers and the reply."""
-    request = urllib.request.Request(url, data=body, headers=headers)
+    secret = {k: v for k, v in headers.items() if k.lower() == "authorization"}
+    request = urllib.request.Request(
+        url, data=body, headers={k: v for k, v in headers.items() if k not in secret}
+    )
+    for key, value in secret.items():
+        # urllib copies the other headers to wherever a redirect points, any host.
+        request.add_unredirected_header(key, value)
     try:
         with urllib.request.urlopen(
             request, timeout=timeout, context=_tls.FOUND["context"]
@@ -100,9 +112,9 @@ def fetch(
     """Traces of MLflow experiments that began between two times, each with its spans.
 
     The server and the token default to MLFLOW_TRACKING_URI and
-    MLFLOW_TRACKING_TOKEN. `filter` is a further condition in MLflow's own
-    search syntax. Traces come over the REST API of MLflow 3, oldest first,
-    as `{"trace_info": ..., "spans": [...]}`.
+    MLFLOW_TRACKING_TOKEN. Experiments go by ID or by name. `filter` is a
+    further condition in MLflow's own search syntax. Traces come over the
+    REST API of MLflow 3, oldest first, as `{"trace_info": ..., "spans": [...]}`.
     """
     host = (tracking_uri or os.environ.get("MLFLOW_TRACKING_URI") or "").rstrip("/")
     if not host:
@@ -160,6 +172,7 @@ def fetch(
                 return status, raw
 
     def spans(info: dict) -> list:
+        """A trace's spans: from the tracking store where it serves them, else from the artifact."""
         trace = urllib.parse.quote(str(info.get("trace_id")), safe="")
         if (info.get("tags") or {}).get("mlflow.trace.spansLocation") in _SERVED:
             # Not tried again: a store without the spans answers with a server error.
@@ -229,6 +242,7 @@ def fetch(
 
 
 def _unquoted(value: Any) -> Any:
+    """A value MLflow stored as JSON text, decoded. Text that is not JSON stays as it is."""
     if isinstance(value, str):
         try:
             return json.loads(value)

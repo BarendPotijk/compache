@@ -84,6 +84,7 @@ def _run(python: str, tree: Path, files: list[str], limit: float = 600) -> dict:
 
 
 def extract(root: Path, row: dict, tree: Path) -> None:
+    """Write the files of the row's base commit into `tree`, without a git history."""
     tree.mkdir(parents=True)
     packed = subprocess.run(
         ["git", "archive", row["base_commit"]],
@@ -96,7 +97,7 @@ def extract(root: Path, row: dict, tree: Path) -> None:
 
 @contextmanager
 def checkout(root: Path, row: dict) -> Iterator[Path]:
-    """A tree for as long as it is needed: there are hundreds, of 30 MB each."""
+    """The row's base commit in a temporary tree, removed on exit: there are hundreds, of 30 MB each."""
     with tempfile.TemporaryDirectory(dir=root) as folder:
         tree = Path(folder) / "tree"
         extract(root, row, tree)
@@ -275,6 +276,7 @@ def plan_sessions(root: Path, workers: int) -> None:
 
 
 def fetch(root: Path) -> list[dict]:
+    """SWE-bench Lite's rows, downloaded once into `lite.json`."""
     path = root / "lite.json"
     if not path.exists():
         context = ssl.create_default_context()
@@ -291,6 +293,7 @@ def fetch(root: Path) -> list[dict]:
 
 
 def validate(root: Path, workers: int, least=(1, 4)) -> None:
+    """Try every sympy issue from version `least` on, and write what was found to `valid.json`."""
     python = str(root / "venv/bin/python")
     rows = [
         r
@@ -329,6 +332,7 @@ def validate(root: Path, workers: int, least=(1, 4)) -> None:
 
 
 def issues(root: Path) -> list[str]:
+    """The issues that `validate` found to fail before their fix and pass after it."""
     kept = json.loads((root / "valid.json").read_text())
     return sorted(name for name, k in kept.items() if isinstance(k, dict) and k["ok"])
 

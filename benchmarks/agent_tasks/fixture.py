@@ -82,6 +82,7 @@ def context(task, thread, start, tools, rng, *, child=False):
 
 
 def tasks(seed, count):
+    """`count` tasks from consecutive seeds: each a parent's row and those of its review workers."""
     rows = []
     for i in range(count):
         rng = random.Random(seed + i)

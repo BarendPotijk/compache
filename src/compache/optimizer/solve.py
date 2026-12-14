@@ -6,7 +6,7 @@ from compache.errors import ContractError
 from compache.labels import label_index
 
 from .contracts import DEFAULT_MIN_RETENTION, digest, number, seconds
-from .distribution import fit_distribution, measure_cache_reads, validate_calls_per_run
+from .demand import fit_distribution, measure_cache_reads, validate_calls_per_run
 from .replay import _run_arm
 from .retention import evidence_windows, fit_recipes, recipe_grid, size_ladder
 from .session import WorkloadPolicy
@@ -80,11 +80,11 @@ def solve_workload(
     Token counts cannot rank policies, because what a cut or a ping is worth
     depends on how often the cache is still warm when the user returns. So each
     candidate is replayed against the provider's cache at the threads' own
-    timestamps. Candidates are the cuts on the retention frontier between
-    the training minimum and full retention, each with every ping count, plus
-    keeping everything. A thread is always priced by a demand model fitted
-    without it. A cut also pays for what it loses: every lost requirement is
-    one more request that reads the cached view, writes the reopened sources
+    timestamps. Candidates are keeping everything and up to `max_cuts` cuts on the
+    retention frontier between the training minimum and full retention, each with
+    every ping count in `ping_counts`. A thread is always priced by a demand model
+    fitted without it. A cut also pays for what it loses: every lost requirement
+    is one more request that reads the cached view, writes the reopened sources
     and emits a tool call, at the rate seen on labelled turns.
 
     `lifetimes` are the same model under other cache lifetimes its provider can
@@ -104,6 +104,9 @@ def solve_workload(
     runs when those differ, for example when graded questions are appended to a
     recorded conversation. Pass a function that returns a fresh iterator when
     they are too large to hold at once.
+
+    `tokenize`, `count_tokens`, `component_order` and `share_headers` go to each
+    replayed `WorkloadSession`, and `planner_options` to each `WorkloadPolicy`.
     """
     threads = list(threads)
     if len(threads) < 2:
@@ -167,11 +170,7 @@ def solve_workload(
     )
     cuts = _frontier(rows, max_cuts)
 
-    cutoff = (
-        seconds(observation_end)
-        if isinstance(observation_end, str)
-        else observation_end
-    )
+    cutoff = seconds(observation_end)
     replay = {
         "observation_end": cutoff,
         "system": system_prompt,

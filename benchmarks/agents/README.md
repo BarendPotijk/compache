@@ -62,7 +62,9 @@ What an agent's calls cost with and without compache: live with Claude Code and 
 | compache | What `compache wrap` starts, learning from nothing. Once learned: after `compache learn`, on the sessions of the first column on other tasks |
 | Headroom 0.45.0, Kompressor 1.6.1 | Their proxies, with their defaults and with the settings the package ships |
 
-Agents and tools hold no key: the last server on the way puts it in and reads the bill. They run in a sandbox that reaches this machine only.
+Agents and tools hold no key: the last server on the way puts it in and reads the bill. They run in a sandbox that reaches this machine only: the command given with `--sandbox` is put ahead of each of them. Without it they run unconfined, with their permission checks off.
+
+A `play` command stops at `--budget` dollars billed across all its runs (default 1), gives a prompt at most `--limit` seconds (default 900), and kills what an agent starts above `--memory` megabytes (default 1,200). It writes `results.jsonl` and a folder per run to `--work` (default `agents-out`). Give each experiment its own `--work`: `report`, and the check that skips finished runs, tell runs apart only by agent, task name and `--parts`. Run `--arms none` first: the `learned` arm learns from that arm's runs of other tasks, in the same folder or in `--past`. Codex's rows come from the session and long-task commands with `--agent codex`. The modeled runs call no provider.
 
 ```sh
 python benchmarks/agents/public.py fetch runs && python benchmarks/agents/public.py price runs --output docs/assets/data/agents.json
@@ -74,4 +76,6 @@ python benchmarks/agents/run.py play --agent claude --long --tasks 2 --env .env
 python benchmarks/agents/run.py play --agent claude --swe swe --day --tasks day --pause 60 20 420 45 330 90 --env .env
 python benchmarks/agents/run.py report
 python benchmarks/agents/run.py priced --agent claude            # the first arm's sessions, priced under compache
+python benchmarks/agents/run.py report --work <folders> --figure <file>   # each run's cost by prompt, for agents-live.json
+python scripts/figures.py sessions
 ```

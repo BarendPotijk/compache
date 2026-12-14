@@ -1,13 +1,15 @@
-"""The command line: fit, replay, profile, check, packets and models."""
+"""The command line: fit, replay, profile, check, packets, pull, models and the version."""
 
 import io
 import json
+import os
 import tempfile
 import tomllib
 import unittest
 from importlib import metadata
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 import compache
 from compache.cli import main
@@ -241,6 +243,63 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("compache pull otel spans.jsonl", err)
 
+    def test_a_pull_says_which_options_its_source_does_not_use_and_goes_on(self):
+        from test_mlflow import anthropic_call, tool_loop
+        from test_otel import export, genai_spans
+
+        traces = tool_loop(session="s0") + tool_loop(anthropic_call, session="s1")
+        (self.base / "traces.json").write_text(json.dumps({"traces": traces}))
+        spans = genai_spans(session="visit-0")
+        (self.base / "spans.jsonl").write_text(json.dumps(export(spans)))
+        for words, note in (
+            (
+                ["mlflow", "traces.json", "--tag", "chat", "--days", "7"],
+                "note: not used by pull mlflow from a file: --days, --tag",
+            ),
+            (
+                ["otel", "spans.jsonl", "--tracking-uri", "http://localhost:5000"],
+                "note: not used by pull otel from a file: --tracking-uri",
+            ),
+        ):
+            with self.subTest(source=words[0]):
+                words[1] = str(self.base / words[1])
+                status, out, err = run("pull", *words, "-o", self.base / "t.jsonl")
+                self.assertEqual((status, err), (0, note + "\n"))
+                self.assertIn("Wrote", out)
+        # Two models answered, and a file has no option to narrow the read with.
+        status, out, _ = run(
+            "pull", "mlflow", self.base / "traces.json", "-o", self.base / "t.jsonl"
+        )
+        self.assertIn("A fit prices every thread as one model", out)
+        self.assertNotIn("--tag", out)
+
+    def test_an_until_that_is_not_a_time_is_said_to_be_so_for_every_export(self):
+        from test_langfuse import tool_loop as langfuse_loop
+        from test_mlflow import tool_loop
+        from test_otel import export, genai_spans
+
+        files = {
+            "langfuse": {"data": langfuse_loop(session="s0"), "meta": {}},
+            "mlflow": {"traces": tool_loop(session="s0")},
+            "otel": export(genai_spans(session="visit-0")),
+        }
+        for source, content in files.items():
+            with self.subTest(source=source):
+                path = self.base / f"{source}.json"
+                path.write_text(json.dumps(content))
+                status, out, err = run("pull", source, path, "--until", "later")
+                self.assertEqual((status, out), (1, ""))
+                self.assertIn("error: 'later': expected an ISO timestamp", err)
+
+    def test_an_export_that_is_not_utf8_text_is_an_error_and_no_traceback(self):
+        export = self.base / "export.json"
+        export.write_bytes(b'\xff\xfe{"data": []}')
+        for source in ("langfuse", "mlflow", "otel"):
+            with self.subTest(source=source):
+                status, out, err = run("pull", source, export)
+                self.assertEqual((status, out), (1, ""))
+                self.assertIn(f"error: {export}: expected UTF-8 text", err)
+
     def test_an_empty_file_is_an_error_and_no_traceback(self):
         (self.base / "empty.jsonl").write_text("")
         status, out, err = run(
@@ -248,6 +307,43 @@ class CommandTests(unittest.TestCase):
         )
         self.assertEqual((status, out), (1, ""))
         self.assertIn("no threads", err)
+
+    def test_check_on_an_empty_file_says_there_are_no_threads(self):
+        (self.base / "empty.jsonl").write_text("")
+        status, out, err = run("check", self.base / "empty.jsonl")
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("error: no threads", err)
+
+    def test_learn_on_a_name_with_no_record_is_an_error_and_makes_no_folder(self):
+        home = self.base / "home"
+        home.mkdir()
+        with mock.patch.dict(os.environ, {"COMPACHE_HOME": str(home)}):
+            for name in ("claude", "no-such-agent"):
+                with self.subTest(name=name):
+                    status, out, err = run("learn", name)
+                    self.assertEqual((status, out), (1, ""))
+                    self.assertIn(f"error: no record at {home / name}", err)
+        self.assertEqual(list(home.iterdir()), [])
+
+    def test_learn_on_a_folder_that_is_not_a_record_leaves_it_as_it_was(self):
+        folder = self.base / "notes"
+        folder.mkdir()
+        (folder / "todo.txt").write_text("nothing recorded here")
+        status, out, err = run("learn", folder)
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn(f"error: no record at {folder}", err)
+        self.assertEqual([p.name for p in folder.iterdir()], ["todo.txt"])
+
+    def test_the_help_says_what_profile_proxy_sample_and_wrap_folder_do(self):
+        for command, words in (
+            ("profile", "print a link that opens the cost calculator"),
+            ("proxy", "Needs --record or --learn"),
+            ("wrap", "the agent's folder in ~/.compache or COMPACHE_HOME"),
+        ):
+            out = io.StringIO()
+            with redirect_stdout(out), self.assertRaises(SystemExit):
+                main([command, "--help"])
+            self.assertIn(words, " ".join(out.getvalue().split()))
 
     def test_an_unknown_model_is_an_error_not_a_guess(self):
         status, _, err = run(

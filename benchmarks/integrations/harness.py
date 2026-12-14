@@ -101,6 +101,7 @@ def threads(user: dict, part: str = "train") -> tuple[list[dict], list[dict]]:
 
 
 def _part_id(conversation: str, ref: str) -> str:
+    """A user file's reference, such as `q3` or `r3.2`, as the part ID that `fit`'s labels use."""
     kind, turn, which = re.fullmatch(r"([qra])(\d+)(?:\.(\d+))?", ref).groups()
     if kind == "r":
         return f"{conversation}:{turn}:retrieval:{which or 1}"
@@ -127,6 +128,8 @@ class _Entries(dict):
 
 @dataclass
 class Bill:
+    """What the stand-in billed over a run: tokens by kind, pings, fetches back, and dollars."""
+
     calls: int = 0
     fresh: int = 0
     written: int = 0
@@ -276,6 +279,8 @@ class Provider(FakeModel):
 
 
 class Clock:
+    """Time that the run moves by hand."""
+
     def __init__(self, at=START):
         self.at = at
 

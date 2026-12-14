@@ -2,15 +2,17 @@
 """Draw the figures under docs/assets from the data files in docs/assets/data.
 
     python scripts/figures.py              # every figure
-    python scripts/figures.py breaks thread   # some of: headline, growth, keep, requests, breaks, agents, sessions, thread, openclaw, preview, live, compare, workflow, billed
+    python scripts/figures.py breaks thread   # some of: headline, growth, keep, requests, breaks, agents, sessions, thread, openclaw, preview, live, compare, tools, workflow, billed
 
-Every figure paints its own surface and carries a light and a dark palette, so it
-reads on either GitHub theme. The palette, typeface and marks are the calculator's.
+Each writes docs/assets/<file>.svg, as named in `FIGURES`. Every figure paints its own
+surface and, but for `preview`, carries a light and a dark palette, so it reads on
+either GitHub theme.
 
-The README's figures are drawn as plots instead, with `plot()`: monospace type, square
-and hatched bars, a dot grid, no card and no title inside, and the caption under the
-plot. The other figures move over one by one. `PLOT` also styles the class names the
-older figures use, so moving one is a matter of dropping its title and calling `plot()`.
+The README's figures and `thread` are plots, drawn with `plot()`: monospace type, square
+and hatched bars, no card and no title inside, and the caption under the plot. The others
+are cards, drawn with `svg()` in the calculator's palette and typeface. `PLOT` also styles
+the class names the cards use, so a card becomes a plot by dropping its title and calling
+`plot()`.
 
 Where the data comes from:
     policy-grid.json   python benchmarks/docchat/run.py grid --data <fast> <mixed> <slow> --output ...
@@ -24,6 +26,7 @@ Where the data comes from:
     agents.json        python benchmarks/agents/public.py price <runs> --output ...
     agents-live.json   python benchmarks/agents/run.py report --work <folders> --figure ..., with its headings
     compare.json       python benchmarks/compare/run.py price --data <fast> <mixed> <slow> --sizes ... --output ...
+    compare-live.json  python benchmarks/compare/live.py report --work <folder> --figure docs/assets/data/compare-live.json
     results.json       the live runs under "What providers billed" in README.md, which tests/test_readme_numbers.py
                        holds to the data of the pages they come from
 """

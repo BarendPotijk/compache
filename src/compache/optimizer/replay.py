@@ -1,4 +1,4 @@
-"""Chronological held-out accounting for the workload planner and a raw no-ping reference."""
+"""Replay a fitted policy and a keep-everything, no-ping baseline on held-out threads."""
 
 from collections import Counter, defaultdict
 from copy import copy
@@ -11,14 +11,10 @@ from compache.labels import label_index
 
 from .cache_breaks import CacheBreakChecker, CacheScope
 from .contracts import ModelSpec, number, require_held_out, seconds
-from .distribution import (
-    _input_buckets,
-    repeat_input_usage,
-    request_charge,
-    validate_calls_per_run,
-)
+from .demand import validate_calls_per_run
 from .host_ledger import compare_host_ledger, host_contract
 from .parts import Request, Source
+from .pricing import _input_buckets, repeat_input_usage, request_charge
 from .retention import RetentionRecipe, assess, matched_prefix_tokens, render_recipe
 from .session import WorkloadPolicy, WorkloadSession
 from .shared_prefix import SharedPrefixCatalog
@@ -36,7 +32,11 @@ def _block_capacity(tokens, spec):
 
 
 def _charge(view, prior, at, output_tokens, spec, header, reuse, order, read_share=1.0):
-    """Price one logical provider invocation. Static headers may hit without a thread history."""
+    """Price one request.
+
+    It reads the longer of its thread's cached prefix and the static header that
+    another request left cached, which needs no thread history.
+    """
     own = 0
     if prior is not None:
         previous, refreshed = prior
@@ -69,6 +69,10 @@ def _charge(view, prior, at, output_tokens, spec, header, reuse, order, read_sha
 
 
 def _header_usage(reads_per_call, header, order, calls):
+    """Split cache reads over the system prompt and default tools, times `calls`.
+
+    Reads fill the components in the order sent, then the default tools one by one.
+    """
     left = min(reads_per_call, header.static_tokens)
     attribution = {}
     for name in order:
@@ -98,6 +102,12 @@ def _header_usage(reads_per_call, header, order, calls):
 
 @dataclass
 class _ThreadReplay:
+    """One thread's replay state.
+
+    `prior` is the last view sent and when it was sent. `pending` is the answer
+    awaiting its completion event.
+    """
+
     scope: CacheScope
     session: WorkloadSession | None
     part_sizes: dict
@@ -125,6 +135,11 @@ def _run_arm(
     calls_per_run,
     modeled_ping_output_tokens,
 ):
+    """Replay one arm over all threads as one event queue, and summarize its ledger.
+
+    With `candidate`, each thread runs a policy session with its cuts and pings.
+    Otherwise each request keeps the full history and nothing is pinged.
+    """
     spec = policy.spec
     catalog = SharedPrefixCatalog()
     check = CacheBreakChecker()
@@ -434,7 +449,10 @@ def _run_arm(
 
 
 def arm_costs(rows):
-    """Charge each dispatch and extrapolate observed evidence misses over completed turns."""
+    """Return an arm's answered turns, the cost of every request, and its recovery cost.
+
+    The recovery cost of the labelled turns' misses is scaled up to all answered turns.
+    """
     answers = [row for row in rows if row["role"] == "answer"]
     labelled = sum(row["labeled"] for row in answers)
     recovery = (
@@ -534,13 +552,15 @@ def replay_workload(
     include_host_contract=False,
     **policy_options,
 ):
-    """Replay a frozen planner and a preserve-all/no-ping control on identical external demand.
+    """Replay a fitted policy and a keep-everything, no-ping baseline on the same threads.
 
-    One cache domain per company, provider and model. All clocks use trace times
-    and the explicit observation cutoff. Captured text is distinct from priced
-    token estimates. Input header parameters apply uniformly to the cohort.
-    Reported output meters can price the frozen response. Normalized traces
-    lack a matched submitted view for the replay's input; both arms model it.
+    Both arms see the same arrivals, requests and answers at their trace times, up
+    to `observation_end`. Every thread sends the same system prompt and default
+    tools. With `share_headers` their cache is shared per company, provider, model
+    and `cache_key`; the rest of a request is cached per thread. Input tokens are
+    estimated from the text in both arms, since a normalized trace does not hold
+    the request as sent. Output tokens come from the trace's usage where it has
+    one. With a `standard_spec` in the artifact, the baseline uses that spec.
     """
     threads, labels = list(threads), list(labels)
     require_held_out(threads, artifact["training_threads"])

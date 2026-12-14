@@ -1,8 +1,8 @@
 import {BINS, DEFAULTS, DRAWN, WINDOW, configure, describePolicy, drawnStats, longAvailable, lawWeights, needLaw, warmReturnShare} from './engine.mjs';
 import {RULES, comparisons, configureRules} from './baselines.mjs';
 import {presets, applyPreset} from './models.mjs';
-import {contextSeries, coverage, ticks} from './charts.mjs';
-import {EXPORT_SCHEMA, LINK_VERSION, parseLink, parseFile, resolveScenario, shareHash} from './scenario.mjs';
+import {contextSeries, coverage, ticks, windowReach} from './charts.mjs';
+import {EXPORT_SCHEMA, LINK_VERSION, PROFILE_SCHEMA, parseLink, parseFile, resolveScenario, shareHash} from './scenario.mjs';
 import {STARTS} from './starts.mjs';
 import {isLabel, isThread, measure, parseRows} from './traces.mjs';
 import {isPolicy, readPolicy} from './policy.mjs';
@@ -50,7 +50,7 @@ function labelOf(key) {
 }
 const readable = message => message.replace(/\b(?:(?:model|app)\.)?[A-Za-z][A-Za-z0-9]*\b/g, word => (!['model', 'app', 'policy', 'compare'].includes(word) && Object.hasOwn(DEFAULTS, word)) || (word.startsWith('model.') && Object.hasOwn(DEFAULTS.model, word.slice(6))) || (word.startsWith('app.') && Object.hasOwn(RULES, word.slice(4))) ? `“${labelOf(word)}”` : word);
 
-// The numbers beside a drawn chart are its own.
+// The median and 95th-percentile fields of each drawn distribution, which show the drawing's own numbers.
 const STATS = {tokenDrawn: ['tokenMedian', 'tokenP95'], gapDrawn: ['gapMedianMinutes', 'gapP95Minutes'], lengthDrawn: ['plannedTurns', 'plannedTurnsP95'], inputNeedDrawn: ['inputDependencyTurnsBack', 'inputDependencyTurnsBackP95'], retrievalNeedDrawn: ['retrievalDependencyTurnsBack', 'retrievalDependencyTurnsBackP95'], outputNeedDrawn: ['outputDependencyTurnsBack', 'outputDependencyTurnsBackP95']};
 // The numbers of the curve a drawing replaced, for when the curve is taken again.
 const curveOf = {};
@@ -282,7 +282,7 @@ function renderPolicy(r) {
   KINDS.forEach(([kind, label], row) => {
     const window = p[WINDOW[kind]], none = kind === 'retrieval' && !c.tokenDrawn && c.tokenMedian === 0, law = needLaw(c, kind, 160), share = Array.from({length: n}, (_, k) => law.cdf(Math.min(160, edges[k + 1] - 1)) - (k ? law.cdf(edges[k] - 1) : 0)), top = Math.max(...share, .05), base = lane * row + lane - 14, y = v => base - v / top * (lane - 30);
     svg += `<text class="t-ink" x="0" y="${base - 20}">${label}</text><text x="0" y="${base - 5}">${none ? 'none here' : `${pct(c[`${kind}DependencyProbability`], 0)} of turns`}</text><line class="g-axis" x1="${L}" x2="${W - R}" y1="${base}" y2="${base}"/>`;
-    const reach = window === null ? n : (() => { let k = 0; while (k < n && edges[k + 1] - 1 <= window) k++; return k + (k < n && window >= edges[k] ? (window - edges[k] + 1) / (edges[k + 1] - edges[k]) : 0); })(), edge = L + reach * slot;
+    const turns = windowReach(c, kind, window), reach = turns === null ? n : (() => { let k = 0; while (k < n && edges[k + 1] - 1 <= turns) k++; return k + (k < n && turns >= edges[k] ? (turns - edges[k] + 1) / (edges[k + 1] - edges[k]) : 0); })(), edge = L + reach * slot;
     share.forEach((s, k) => {
       if (none || s <= 0) return;
       const x = L + k * slot + 1.5, w = slot - 3, inside = Math.max(0, Math.min(w, edge - x));
@@ -294,12 +294,13 @@ function renderPolicy(r) {
     if (row === 2) for (const [k, text] of AXIS.need) svg += `<text x="${L + (k + .5) * slot}" y="${H - 4}" text-anchor="middle">${text}</text>`;
   });
   $('windowsChart').innerHTML = `${svg}<text x="${W - R + 12}" y="${H - 4}">turns back</text></svg>`;
-  const el = $('windowsChart').firstElementChild, snap = k => k <= 0 ? 0 : k >= n ? null : edges[k] - 1 || 0;
+  const el = $('windowsChart').firstElementChild, snap = (kind, k) => k <= 0 ? 0 : k >= n ? null : Math.round((edges[k] - 1 || 0) / windowReach(c, kind, 1));
   const set = (kind, window) => { ownPolicy = {...r.policy, ...(mode === 'own' ? ownPolicy : {}), [WINDOW[kind]]: window}; mode = 'own'; r.policy = {...ownPolicy}; renderPolicy(r); };
   el.addEventListener('pointerdown', e => {
     const kind = e.target.dataset?.kind; if (!kind) return; e.preventDefault();
-    // The window follows the pointer bin by bin: after bin k it holds everything up to that bin's last turn.
-    const at = ev => { const box = $('windowsChart').firstElementChild.getBoundingClientRect(), k = Math.round(((ev.clientX - box.left) / box.width * W - L) / slot); set(kind, snap(k)); };
+    // The window follows the pointer bin by bin: after bin k it holds everything up to that bin's last turn, counted in
+    // turns that retrieved for retrieved text.
+    const at = ev => { const box = $('windowsChart').firstElementChild.getBoundingClientRect(), k = Math.round(((ev.clientX - box.left) / box.width * W - L) / slot); set(kind, snap(kind, k)); };
     const up = () => { removeEventListener('pointermove', at); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); update(); };
     addEventListener('pointermove', at); addEventListener('pointerup', up); addEventListener('pointercancel', up); at(e);
   });
@@ -530,7 +531,7 @@ async function importFiles(files) {
       let data; try { data = parseRows(await textOf(file)); } catch (e) { throw new Error(`${file.name}: ${e.message}`); }
       for (const row of data) {
         if (isPolicy(row)) policy = readPolicy(row); else if (isLabel(row)) labelsIn.push(row); else if (isThread(row)) threads.push(row);
-        else if (row?.schema_version === 'compache-profile-v1' || row?.schemaVersion) scenario = parseFile(row); else throw new Error(`${file.name}: not a chat log, labels, a policy, a profile or an export`);
+        else if (row?.schema_version === PROFILE_SCHEMA || row?.schemaVersion) scenario = parseFile(row); else throw new Error(`${file.name}: not a chat log, labels, a policy, a profile or an export`);
       }
     }
     if (threads.length) { rows = threads; labelRows = labelsIn; } else if (labelsIn.length) { if (!rows.length) throw new Error('labels need the chat log they belong to: open both'); labelRows = labelsIn; }

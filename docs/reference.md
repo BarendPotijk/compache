@@ -12,7 +12,7 @@ Use `compache <command> --help` for the full option list in your installation. T
 | Import conversations | `compache pull SOURCE -o threads.jsonl.gz` | A local threads file. Sources, credentials and export formats are in the [trace guide](traces.md). |
 | Prepare labels | `compache packets threads.jsonl --sample 200 -o packets.jsonl` | Labeling inputs for up to 200 runs. Packets can contain conversation text. |
 | Validate a dataset | `compache check threads.jsonl --labels labels.jsonl` | Thread and label counts plus validation errors, if any. |
-| Fit and save | `compache fit train.jsonl --labels train-labels.jsonl --model MODEL -o policy.json` | The selected policy and training estimates. `--min-retention` accepts a fraction from 0 to 1, from 0.15.2 on. |
+| Fit and save | `compache fit train.jsonl --labels train-labels.jsonl --model MODEL -o policy.json` | The selected policy and training estimates. `--min-retention` accepts a fraction from 0 to 1. |
 | Evaluate a policy | `compache replay test.jsonl --labels test-labels.jsonl --policy policy.json -o replay.json` | A comparison on unseen threads. `-o` includes detailed replay data. |
 | Open a scenario in the calculator | `compache profile threads.jsonl --model MODEL --policy policy.json` | Measured workload parameters and a shareable calculator URL. |
 | Send traffic through a proxy | `compache proxy --policy policy.json` | Local HTTP proxy on port 8787 by default. [Route a client to it](integrations.md#the-proxy). |
@@ -21,7 +21,21 @@ Use `compache <command> --help` for the full option list in your installation. T
 | Inspect runtime usage | `compache stats compache-record --json` | Usage-based costs and an estimated full-history comparison for recorded calls. |
 | Diagnose a local installation | `compache doctor` | A local synthetic request-path check and detected integrations. |
 
-Replace `MODEL` with a name from `compache models`. For a custom model, pass a JSON file of [model spec fields](guide.md#beyond-the-top-level-api). Explicit specs supply relative token prices and cache rules. Known model names also supply a dollar price sheet.
+Replace `MODEL` with a name from `compache models`. For a custom model, pass a JSON file of [model spec fields](#model-spec-fields). Explicit specs supply relative token prices and cache rules. Known model names also supply a dollar price sheet.
+
+### Model spec fields
+
+| Field | Meaning |
+|---|---|
+| `model_id` | Name written on the policy |
+| `context_tokens` | Largest input the model accepts |
+| `cache_ttl_seconds`, `cache_min_tokens`, `cache_block_tokens` | The provider's cache lifetime, smallest cacheable prefix and block size |
+| `read_multiplier`, `write_multiplier`, `output_multiplier` | Price of a cached, a newly cached and an output token, relative to an input token |
+| `long_input_threshold`, `long_input_factor`, `long_output_factor` | Surcharge above a request size, with `"schema_version": "compache-model-spec-v2"` |
+| `ping_output_tokens`, `expansion_output_tokens` | Output a ping and a fetch-back request are expected to produce |
+| `bytes_per_token`, `part_overhead_tokens`, `byte_limit` | The size estimate and the request size limit |
+
+Fields left out take the defaults of `compache.ModelSpec`.
 
 ## Python entry points
 
@@ -49,14 +63,14 @@ print(report["cost_per_1000_turns"])  # includes the unit and both policies' cos
 print(report["min_retention"], report["training_retention"], report["heldout_retention"])
 ```
 
-Agent replays report `cost_per_1000_calls`. For either planner, read the normalized cost object's `unit` before formatting a number as currency. Raw `policy_cost` and `keep_everything_cost` use fresh-input-token equivalents. Retention is a fraction from 0 to 1, or `None` if unmeasured. [Interpret replay reports](fitting.md#replay-and-interpret-the-report)
+Agent replays report `cost_per_1000_calls` instead. Retention is a fraction from 0 to 1, or `None` if unmeasured. [Interpret replay reports](fitting.md#replay-and-interpret-the-report)
 
 ### Counts and costs from a running application
 
 | Signal | Meaning |
 |---|---|
 | `client.compache.stats["calls"]` | Model calls seen at the application boundary of the wrapped client. |
-| `client.compache.stats["physical_calls"]` | Dispatches made through the Compache transport, including refusals, retries, reopen calls, labeling calls and pings. |
+| `client.compache.stats["physical_calls"]` | Dispatches made through the compache transport, including refusals, retries, reopen calls, labeling calls and pings. |
 | `client.compache.stats["passed_through"]` | Model requests forwarded exactly as the application wrote them. Most are by design: a request with nothing to answer, one signed over its body, a conversation the provider keeps. The rest are counted in `errors` as well. |
 | `client.compache.stats["stood_down"]` | Conversations the policy stopped being applied to. They are still recorded. By design where the application has a tool of its own named `reopen`, where a request fits the model under no cut, where the provider refused a request with the policy applied and took it as written (`policy_refused`), or after a second fall-back to the request as written (`fell_back`). Where a fault caused it, it is counted in `errors` as well. |
 | `client.compache.stats["errors"]` | Times compache failed and let a request go out unchanged, or made the policy stand down from a conversation: a request it could not read or place, or a fault in applying the policy or in taking a turn's answer. Each is logged with its traceback. A stand-down is a warning. A request passed on is a warning the first time from a given place in the code, and a debug line after that. Expect zero. The proxy exports it as `compache_errors_total`. |
@@ -65,3 +79,17 @@ Agent replays report `cost_per_1000_calls`. For either planner, read the normali
 | `compache stats RECORD` | Costs from recorded usage and known prices, using provider-reported cost when available for a priced model. Its full-history comparison is an estimate. |
 
 Per-process counters restart with the process. An application-owned session sends through your own client, so capture its transport receipts there. [Investigate unexpected counts or costs](troubleshooting.md)
+
+## Environment variables
+
+| Variable | Read by |
+|---|---|
+| `COMPACHE_STRICT=1` | Every way in: raise an error before the request goes out instead of passing the request on. [For tests and staging](troubleshooting.md#requests-go-out-unchanged) |
+| `COMPACHE_HOME` | `compache wrap`, `stats` and `learn`: where records and learned policies are kept, `~/.compache` when unset |
+| `COMPACHE_UPSTREAM` | `compache proxy`: the base URL to forward to when `--upstream` is not given |
+| `COMPACHE_RECORD`, `COMPACHE_SAMPLE`, `COMPACHE_NOTES` | The LiteLLM proxy callback: its record folder, sampled share and `notes` mode. The Hermes engine reads `COMPACHE_RECORD` |
+| `COMPACHE_POLICY` | The Hermes engine: the policy file |
+
+## Beyond the top-level API
+
+`compache.optimizer` holds the engine: `solve_workload`, `replay_workload`, `WorkloadPolicy` and `WorkloadSession`. Use it for a tokenizer callback instead of the byte estimate, a cache-break checker stored in SQLite, shared system prompts across threads, several model calls per turn, or a comparison against your host's own call ledger. Each is a keyword argument documented on the function.

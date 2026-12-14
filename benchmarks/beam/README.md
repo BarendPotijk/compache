@@ -6,7 +6,7 @@ Long personal chats with no retrieval, where almost all the tokens are assistant
 
 ## Result
 
-[`run.py`](run.py) fits on the training conversations of one size and one return pattern and prices the policy on that size's test conversations. Prices are 1.25 for a cache write, 0.1 for a read and 5 for output, on a 1M-token window. The saving includes the cost of fetching back what the cut loses.
+[`run.py`](run.py) fits on the training conversations of one size and one return pattern and prices the policy on that size's test conversations. No model is called. Prices are multiples of the input price: 1.25 for a cache write, 0.1 for a read and 5 for output, on a 1M-token window. The saving includes the cost of fetching back what the cut loses.
 
 | Size | Cache lifetime | Returns | Pings chosen | Keep everything, tokens per turn | Saving on test |
 |---|---|---|---|---|---|
@@ -48,8 +48,8 @@ done
 pip install pyarrow
 python benchmarks/beam/beam.py --source beam --output beam-mixed --clock mixed
 
-# one row of the table: fit on the training chats of a size, price on its test chats
-PYTHONPATH=benchmarks/beam python benchmarks/beam/run.py --data beam-mixed --size 100K --ttl 300
+# one row of the table: the build's --clock sets the returns, --ttl the cache lifetime in seconds
+python benchmarks/beam/run.py --data beam-mixed --size 100K --ttl 300
 ```
 
 The adapter checks each file against its pinned SHA-256, every thread against the thread format and every label against what its turn could see. All 90 conversations convert in under a minute into about 150 MB: `traces/`, `labels/` and `manifest.json`, whose `threads` list names each thread's split.

@@ -2,8 +2,8 @@
 import {BINS, DRAWN, checkDrawn, histogram, weightsOf} from './drawn.mjs';
 import {RULES, COMPARISON_IDS, comparisons, configureRules} from './baselines.mjs';
 
-export const KINDS = Object.freeze(['input', 'retrieval', 'output']);
-// What a policy file calls the window on each kind.
+const KINDS = Object.freeze(['input', 'retrieval', 'output']);
+// The key of each kind's window in a calculator policy, as links and `configurePolicy` spell it.
 export const WINDOW = Object.freeze({input: 'questions', retrieval: 'retrieved', output: 'answers'});
 // How many turns ahead a decision looks, as the package does.
 const LOOKAHEAD = 3;
@@ -31,7 +31,8 @@ export const DEFAULTS = Object.freeze({
   // Distributions drawn bin by bin, see drawn.mjs. Null takes the law above.
   tokenDrawn: null, gapDrawn: null, lengthDrawn: null, inputNeedDrawn: null, retrievalNeedDrawn: null, outputNeedDrawn: null,
   // Prompt cache: an entry's lifetime from when its request was sent, the least a request must hold, the size of a
-  // cached block, and the share of a live entry that the next request actually reads. The long lifetime and its write price.
+  // cached block, and the share of a live entry that the next request actually reads. The long lifetime and its write price,
+  // and whether the provider is Anthropic: only there may a policy ask for the long cache, and some comparisons differ.
   ttlMinutes: 30, cacheMinTokens: 1024, cacheBlockTokens: 1, cacheHitShare: 1, longTtlMinutes: 720, longWriteMultiplier: 2.5, anthropic: false,
   // Compache: the floor, the most pings a candidate may have, and its fixed costs.
   retentionRequirement: 0.8, keepWarm: true, maxPings: 3, pingLeadMinutes: 0.75, pingOutputTokens: 16, recoveryOutputTokens: 32, safetyReserve: 32000,
@@ -108,11 +109,11 @@ function rng(seed) {
 function normal(random) {return Math.sqrt(-2*Math.log(Math.max(random(),1e-12)))*Math.cos(2*Math.PI*random());}
 function lognormal(random, median, p95) {return median*Math.exp(normal(random)*Math.log(p95/median)/z95);}
 function quantile(sorted, q) {if (!sorted.length) return null; const x=(sorted.length-1)*q, i=Math.floor(x); return sorted[i]+(sorted[Math.ceil(x)]-sorted[i])*(x-i);}
-export function distribution(values) {
+function distribution(values) {
   const a=[...values].sort((x,y)=>x-y);
   return {count:a.length, mean:a.length ? a.reduce((x,y)=>x+y,0)/a.length : null, median:quantile(a,.5), p95:quantile(a,.95), min:a[0] ?? null, max:a.at(-1) ?? null};
 }
-// Normal CDF approximation.
+// Abramowitz and Stegun's erf approximation 7.1.26, off by at most 1.5e-7.
 function normalCdf(x) {const sign=x<0?-1:1, t=1/(1+.3275911*Math.abs(x)/Math.SQRT2); const e=1-(((((1.061405429*t-1.453152027)*t+1.421413741)*t-.284496736)*t+.254829592)*t)*Math.exp(-x*x/2);return .5*(1+sign*e);}
 function lognormalCdf(x, median, p95) {const s=Math.log(p95/median)/z95; return x<=0?0:s===0?(x>=median?1:0):normalCdf(Math.log(x/median)/s);}
 
@@ -158,6 +159,7 @@ function pickOrigin(law, origins, i, u) {
 // Histograms are built once per drawn array.
 const histograms = new WeakMap();
 const drawnOf = (kind, weights) => { let h = histograms.get(weights); if (!h) { h = histogram(kind, weights); histograms.set(weights, h); } return h; };
+// The seeded threads of a workload: per turn its time in minutes, its sizes and the earlier parts it needs.
 export function generateWorkload(config) {
   const c=configure(config), random=rng(c.seed), laws=needLaws(c,c.maxTurns), threads=[], gaps=[], planned=[], realized=[];
   const lengths=c.lengthDrawn && drawnOf('length',c.lengthDrawn), minutes=c.gapDrawn && drawnOf('gap',c.gapDrawn), sizes=c.tokenDrawn && drawnOf('token',c.tokenDrawn);
@@ -193,11 +195,13 @@ export function generateWorkload(config) {
   const survival=Array.from({length:c.maxTurns},(_,i)=>({turn:i+1,planned:planned.filter(x=>x>i).length/c.threads,realized:realized.filter(x=>x>i).length/c.threads})).filter(x=>x.planned||x.realized);
   return {threads,plannedLengths:distribution(planned),realizedLengths:distribution(realized),gaps:distribution(gaps),survival,totalRuns:realized.reduce((a,b)=>a+b,0)};
 }
+// The tokens two requests share from their start. Blocks match when they are the same object, or have the same id and size.
 export function sharedPrefix(a,b) {
   let total=0;
   for(let i=0,n=Math.min(a.length,b.length);i<n;i++) {const x=a[i], y=b[i]; if(x!==y && (x.id!==y.id || x.tokens!==y.tokens)) break; total+=x.tokens;}
   return total;
 }
+// One call in dollars, by fresh input, cache reads and output. `cacheable` prices fresh input as a cache write.
 export function priceCall(input,cached,output,model,{cacheable=true}={}) {
   if (![input,cached,output].every(Number.isFinite) || input<0 || output<0 || cached<0 || cached>input) throw new RangeError('invalid call token counts');
   const long=model.longThreshold>0 && input>model.longThreshold, im=long?model.longInputMultiplier:1, om=long?model.longOutputMultiplier:1;
@@ -216,8 +220,8 @@ function gapCdf(t,c,turn=Infinity) {
   const factor=gapFactor(turn,c), usual=c.gapDrawn ? drawnOf('gap',c.gapDrawn).cdf(t/factor) : lognormalCdf(t,c.gapMedianMinutes*factor,c.gapP95Minutes*factor);
   return c.breakShare>0 ? (1-c.breakShare)*usual+c.breakShare*normalCdf(Math.log(t/c.breakMedianMinutes)/BREAK_SIGMA) : usual;
 }
-// Planned length is rounded and capped in generateWorkload; return probability
-// is conditional on reaching this turn, without inspecting a realized future.
+// The chance that a thread's planned length reaches turn `turn`, counted from 1, with lengths rounded and capped as
+// generateWorkload draws them.
 function plannedSurvival(turn,c) {
   if(turn<=1)return 1;
   if(turn>c.maxTurns)return 0;
@@ -236,6 +240,7 @@ function returnChance(runIndex,c) {
   const currentSurvival=plannedSurvival(runIndex+1,c), nextSurvival=plannedSurvival(runIndex+2,c);
   return currentSurvival>0?(c.lengthDrawn?1:c.continuationProbability)*nextSurvival/currentSurvival:0;
 }
+// Per turn, the share of threads whose planned length reaches it, and the share that do once the chance of another turn applies.
 export function theoreticalSurvival(config={}) {
   const c=configure(config);
   // Drawn, or by chance of another turn, there is no planned length apart from the realized one, and no flat chance on top of it.
@@ -257,7 +262,7 @@ export function lawWeights(name,config={}) {
   if(name==='lengthDrawn'){const s=theoreticalSurvival(c);return weightsOf('length',x=>x>=c.maxTurns?1:1-(s[x]?.realized??0));}
   return weightsOf('need',needLaw(c,name.replace('NeedDrawn','')).cdf);
 }
-// The median and the 95th percentile of a drawn distribution.
+// The median, the 95th percentile and the mean of a drawn distribution.
 export function drawnStats(name,weights) {const h=histogram(DRAWN[name],weights);return {median:h.quantile(.5),p95:h.quantile(.95),mean:h.mean};}
 export {BINS, DRAWN};
 // The tokens of the system block that another conversation may have left in the cache: none when no conversation
@@ -344,7 +349,7 @@ export function runArm(workload, config, strategy, {collectDecisions=true,collec
   const threadCosts=[], pre=Object.fromEntries(KINDS.map(kind=>[kind,{expectedRequired:0,expectedRetained:0,observedRequired:0,observedRetained:0}]));
   for(const thread of workload.threads) {
     let history=[],snapshots=[],expiredSnapshots=[],seenBlocks=new Set(),gone=new Map(),callIndex=0,threadCost=0,summaryIndex=0,failed=false;
-    // Compache: per kind, the earlier turns whose part is in the request, and those whose part is archived.
+    // Compache: per kind, the earlier turns whose part is in the request.
     const held={input:new Set(),retrieval:new Set(),output:new Set()};
     // The earlier turns that retrieved anything, oldest first.
     const retrievedBefore=[];
@@ -562,10 +567,35 @@ export function runArm(workload, config, strategy, {collectDecisions=true,collec
 // -- the fit --------------------------------------------------------------------
 
 // Windows follow 1, 2, 5, 10 and so on below the longest thread, plus the look-backs that cover set shares of what a kind's turns need.
-export function windows(c,kind,longest) {
+function windows(c,kind,longest) {
   const list=new Set([0]); for(let scale=1;scale<longest;scale*=10)for(const n of [1,2,5])if(n*scale<longest)list.add(n*scale);
   const law=needLaw(c,kind); for(const q of [.8,.85,.9,.95,.975])if(law.quantile(q)<longest)list.add(law.quantile(q));
   return [null,...[...list].sort((a,b)=>b-a)];
+}
+// What an applied cut to `window` turns of one kind leaves, over the threads: the tokens of the history it keeps, notices
+// included, and in expectation the needs it holds of those there are. The window on retrieved text counts turns that
+// retrieved. `law` is the kind's age law.
+export function scoreWindow(threads,c,kind,window,law) {
+  const size=t=>kind==='input'?t.inputTokens:kind==='output'?t.outputTokens:t.retrievalTokens, left=noticeOf(kind,c);
+  let kept=0,held=0,needed=0;
+  for(const thread of threads) {
+    const origins=[], before=[0];
+    for(const [i,turn] of thread.turns.entries()) {
+      const n=origins.length, first=window===null?0:Math.max(0,n-window), archived=before[first];
+      kept+=before[n]-archived; for(let k=0;k<first;k++)kept+=Math.min(size(thread.turns[origins[k]]),left);
+      const p=n?c[`${kind}DependencyProbability`]:0;
+      if(p) {
+        let share=1;
+        if(window!==null && first>0) {
+          if(n===i)share=law.within(window,i);
+          else {let all=0,inside=0;origins.forEach((origin,k)=>{const w=law.weight(i-origin);all+=w;if(k>=first)inside+=w;});share=all>0?inside/all:0;}
+        }
+        needed+=p; held+=p*share;
+      }
+      if(kind!=='retrieval' || turn.retrievalTokens>0) {origins.push(i);before.push(before.at(-1)+size(turn));}
+    }
+  }
+  return {window,kept,held,needed};
 }
 // Every combination of one window per kind, scored without a replay as the package does: what an applied cut leaves of the
 // history on an average turn, and of what turns need. Only the frontier is priced: each cut keeps at least a point more than every smaller one.
@@ -574,28 +604,8 @@ export function candidateCuts(workload,config,limit=6) {
   for(const kind of KINDS) {
     const size=t=>kind==='input'?t.inputTokens:kind==='output'?t.outputTokens:t.retrievalTokens, largest=Math.max(0,...workload.threads.flatMap(t=>t.turns.map(size)));
     // A kind that nothing can be archived of has no window.
-    const left=noticeOf(kind,c), list=largest>left?windows(c,kind,longest):[null];
-    scored[kind]=list.map(window=>{
-      let kept=0,held=0,needed=0;
-      for(const thread of workload.threads) {
-        const origins=[], before=[0];
-        for(const [i,turn] of thread.turns.entries()) {
-          const n=origins.length, first=window===null?0:Math.max(0,n-window), archived=before[first];
-          kept+=before[n]-archived; for(let k=0;k<first;k++)kept+=Math.min(size(thread.turns[origins[k]]),left);
-          const p=n?c[`${kind}DependencyProbability`]:0;
-          if(p) {
-            let share=1;
-            if(window!==null && first>0) {
-              if(n===i)share=laws[kind].within(window,i);
-              else {let all=0,inside=0;origins.forEach((origin,k)=>{const w=laws[kind].weight(i-origin);all+=w;if(k>=first)inside+=w;});share=all>0?inside/all:0;}
-            }
-            needed+=p; held+=p*share;
-          }
-          if(kind!=='retrieval' || turn.retrievalTokens>0) {origins.push(i);before.push(before.at(-1)+size(turn));}
-        }
-      }
-      return {window,kept,held,needed};
-    });
+    const list=largest>noticeOf(kind,c)?windows(c,kind,longest):[null];
+    scored[kind]=list.map(window=>scoreWindow(workload.threads,c,kind,window,laws[kind]));
   }
   const all=KINDS.reduce((n,kind)=>n+scored[kind][0].kept,0), needed=KINDS.reduce((n,kind)=>n+scored[kind][0].needed,0), rows=[];
   for(const a of scored.input)for(const b of scored.retrieval)for(const d of scored.output) {
@@ -612,6 +622,7 @@ export function candidateCuts(workload,config,limit=6) {
 }
 // Whether a policy can ask for the long cache, as the package can of Claude.
 export const longAvailable=c=>c.anthropic && c.longTtlMinutes>c.ttlMinutes;
+// The ping counts the fit tries: 0, 1, 3 and the most allowed, none above that most.
 export const pingCounts=c=>c.keepWarm?[...new Set([0,1,3,c.maxPings])].filter(n=>n<=c.maxPings).sort((a,b)=>a-b):[0];
 // The cheapest candidate on these threads. Keeping everything, with and without pings, is always one of them.
 export function fitPolicy(workload,config,onProgress) {
@@ -646,6 +657,7 @@ function fitKey(config) {
   return JSON.stringify(trainingInputs);
 }
 
+// The fit on the threads these settings draw, with the key a cached fit is found by.
 export function fitScenario(config,onProgress) {
   const training=generateWorkload(config);
   return {...fitPolicy(training,config,onProgress),threads:training.threads.length,turns:training.totalRuns,key:fitKey(config)};

@@ -119,7 +119,7 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(gone, [True, True, False, False])
 
     def test_reasoning_behind_a_cut_goes_with_it(self):
-        """Claude takes its reasoning back only behind what stood ahead of it when it was made."""
+        """Claude takes a reasoning block back only behind the messages it was made behind, so a cut ahead of the block removes it too."""
         import hashlib
         import json
 
@@ -131,7 +131,8 @@ class MiddlewareTests(unittest.TestCase):
         from langgraph.checkpoint.memory import InMemorySaver
 
         kept: list = []
-        # LangChain's own form of what Claude reasoned, and Claude's.
+        # How the scripted model returns its reasoning: as Claude's thinking block or in one of
+        # LangChain's two forms of it.
         form: list = []
 
         def signed(block):
@@ -263,6 +264,22 @@ class MiddlewareTests(unittest.TestCase):
                     with self.assertRaises(KeyError):
                         self.ask(agent, config)
 
+    def test_a_fault_raised_under_strict_is_counted_first(self):
+        import os
+        from unittest import mock
+
+        from compache.live import STRICT
+
+        for broken in ("compache.langchain._body", "compache.langchain._shown"):
+            fault = mock.patch(broken, side_effect=KeyError("a fault in here"))
+            with self.subTest(broken), fault:
+                live = compache.Live(policy(rounds=1))
+                agent, config, _ = self.agent(live, files=1)
+                with mock.patch.dict(os.environ, {STRICT: "1"}):
+                    with self.assertRaises(KeyError):
+                        self.ask(agent, config)
+                self.assertEqual(live.stats["errors"], 1)
+
     def test_without_a_thread_nothing_is_changed(self):
         live = compache.Live(policy(rounds=1))
         agent, _, seen = self.agent(live)
@@ -273,15 +290,11 @@ class MiddlewareTests(unittest.TestCase):
         self.assertFalse(any("ctx:" in text for text in seen[-1]))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 CLAUDE = HERE and importlib.util.find_spec("langchain_anthropic") is not None
 
 
 class OwnMarkTests(unittest.TestCase):
-    """Which marks of an agent's own leave the conversation to the middleware's."""
+    """Whether the middleware adds its cache mark for the whole request, given the marks the agent places itself."""
 
     def settings(self, live=None, **given):
         from types import SimpleNamespace
@@ -478,7 +491,8 @@ class ClaudeMarkTests(unittest.TestCase):
                 "5m",
             ),
             ("an hour", lasting, {"type": "ephemeral", "ttl": "1h"}, "1h"),
-            # A longer entry may not follow a shorter one: behind its five minutes, five.
+            # A one-hour entry may not follow a five-minute one: behind the agent's five-minute mark,
+            # the middleware asks for five minutes too.
             ("an hour behind five minutes", lasting, {"type": "ephemeral"}, "5m"),
         ):
             with self.subTest(policy=name):
@@ -503,3 +517,7 @@ class ClaudeMarkTests(unittest.TestCase):
     def test_without_a_policy_nothing_is_marked(self):
         for body in self.run_agent(compache.Live()):
             self.assertEqual(self.marks(body), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

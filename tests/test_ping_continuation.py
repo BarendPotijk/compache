@@ -1,4 +1,7 @@
-"""Marginal timer economics after an observed cache refresh."""
+"""Whether the remaining pings still pay once one is confirmed.
+
+`plan_distribution_idle` with `after_ping`, priced from the confirmed ping's measured usage.
+"""
 
 import unittest
 from dataclasses import replace
@@ -189,7 +192,7 @@ class PingContinuationTests(unittest.TestCase):
         }
         demand["training_runs"] = 3
         result = continuation(demand, receipt(output=900), lookahead=2)
-        # User arrives while current refresh is warm; the NEXT foreground run
+        # User arrives while current refresh is warm; the next foreground run
         # can buy its own cheap modeled ping and bridge its 301-second gap.
         self.assertEqual(result["costs"], {0: 300, 1: 300})
 

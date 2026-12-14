@@ -18,12 +18,12 @@ from . import record
 from .errors import ContractError
 from .models import cache_lifetimes, model_spec, pricing
 from .optimizer.contracts import ModelSpec
-from .optimizer.distribution import _charge
+from .optimizer.pricing import _charge
 
 __all__ = ["line", "lines", "savings"]
 
 _COUNTED = ("answer", "reopen", "retry", "ping", "note")
-# The lifetime of the entries that a provider counts apart.
+# The lifetime of what a provider reports as written for an hour (`long_write`), where a row names none.
 _HOUR = 3600
 # How much more than its tokens a call may be billed before something else must have been.
 _MOST_OVER = 1.5
@@ -49,6 +49,9 @@ class _Held:
 def _sheets(*names) -> tuple[ModelSpec, dict, dict | None]:
     """A model's prices under its default lifetime and under each other one, and what a token costs."""
     for name in filter(None, names):
+        if not isinstance(name, str) or name.endswith(".json"):
+            # A name a request gave is no file to read.
+            continue
         try:
             spec = model_spec(name)
         except ContractError:

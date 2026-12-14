@@ -1,15 +1,20 @@
 """Threads rebuilt from MLflow traces, in the shapes its autologging records."""
 
 import base64
+import io
 import json
+import tempfile
 import threading
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from unittest import mock
 
 import compache
 from compache import mlflow
+from compache.cli import main
 from compache.errors import ContractError
 from compache.mlflow import (
     _model,
@@ -839,6 +844,40 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(headers["X-Method"], "GET")
         self.assertEqual(mlflow._send(host + "/missing", {}, 5)[0], 404)
 
+    def test_the_token_is_not_sent_where_a_redirect_points(self):
+        heard = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def answer(self):
+                heard.append((self.server.name, self.headers.get("Authorization")))
+                if self.headers["Content-Length"]:
+                    self.rfile.read(int(self.headers["Content-Length"]))
+                moved = self.server.name == "first"
+                body = b"" if moved else b'{"traces": []}'
+                self.send_response(302 if moved else 200)
+                if moved:
+                    self.send_header("Location", elsewhere + self.path)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = do_POST = answer
+
+            def log_message(self, *args):
+                pass
+
+        origins = {}
+        for name in ("first", "elsewhere"):
+            server = HTTPServer(("127.0.0.1", 0), Handler)
+            server.name = name
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            origins[name] = f"http://127.0.0.1:{server.server_port}"
+        elsewhere = origins["elsewhere"]
+        self.assertEqual(list(fetch(tracking_uri=origins["first"], token="t0ken")), [])
+        self.assertEqual(heard, [("first", "Bearer t0ken"), ("elsewhere", None)])
+
 
 class PullTests(unittest.TestCase):
     def test_pulled_threads_are_fitted_as_they_are(self):
@@ -878,6 +917,31 @@ class PullTests(unittest.TestCase):
         self.assertEqual(bodies[0]["filter"], since)
         place = bodies[0]["locations"][0]["mlflow_experiment"]
         self.assertEqual(place, {"experiment_id": "12"})
+
+    def test_a_read_of_several_models_names_the_options_mlflow_narrows_by(self):
+        traces = tool_loop(form=served) + tool_loop(
+            anthropic_call, session="s2", form=served
+        )
+        infos = [t["trace_info"] for t in traces]
+        replies = [(200, {}, json.dumps({"traces": infos}).encode())]
+        replies += [(200, {}, json.dumps({"trace": t}).encode()) for t in traces]
+        with tempfile.TemporaryDirectory() as folder:
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(mlflow, "_send", lambda *a, **k: replies.pop(0)):
+                with redirect_stdout(out), redirect_stderr(err):
+                    status = main(
+                        [
+                            "pull",
+                            "mlflow",
+                            "--tracking-uri",
+                            "http://localhost:5000",
+                            "-o",
+                            str(Path(folder) / "threads.jsonl"),
+                        ]
+                    )
+        self.assertEqual((status, err.getvalue()), (0, ""))
+        self.assertIn("narrow the read with --experiment or --filter.", out.getvalue())
+        self.assertNotIn("--tag", out.getvalue())
 
 
 if __name__ == "__main__":

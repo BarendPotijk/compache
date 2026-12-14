@@ -73,9 +73,9 @@ class Agent:
 
     command: str
     title: str
-    # For base URLs by API, an environment, the base URLs the agent would use itself and its arguments:
-    # the changes to the environment, the arguments put ahead of the agent's own, and where its requests
-    # go on to, as far as that says more.
+    # Takes the proxy's base URLs by API, the environment, the base URLs the agent would use itself and
+    # its arguments. Returns the changes to the environment, the arguments put ahead of the agent's own,
+    # and base URLs by API that its requests go on to, which take precedence over those it would use.
     setup: Callable[[dict, dict, dict, list], tuple[dict, list, dict]]
     # The variables the agent itself takes a base URL from, by API, in its order. What they say is
     # where requests go on to. One that it does not read must not be among them.
@@ -115,7 +115,7 @@ def _plain(variables: dict):
 
 
 def _any(bases: dict, env: dict, given: dict, words: list) -> tuple[dict, list, dict]:
-    """Whatever it is: told by all of them, but for one of LiteLLM's that is set already."""
+    """An agent not known here: every SDK's base URL variable, and LiteLLM's where none is set already."""
     changes, _, _ = _plain(_VARIABLES)(bases, env, given, words)
     more = {n: bases[api] for api, names in _LITELLM.items() for n in names}
     return {**{n: url for n, url in more.items() if not env.get(n)}, **changes}, [], {}
@@ -294,7 +294,7 @@ def _openhands(
     return {"LLM_BASE_URL": base}, ["--override-with-envs"], told
 
 
-# What pi loads to be told: its own way of sending a provider's models elsewhere.
+# The extension pi loads with `-e`: it registers each provider in COMPACHE_BASES at its base URL.
 _PI = """// Written by compache wrap: what pi asks of these providers goes through it.
 export default function (pi) {
   const bases = JSON.parse(process.env.COMPACHE_BASES || "{}");
@@ -383,7 +383,7 @@ def _path(url: str) -> str:
 
 
 def _reached(env: dict) -> dict:
-    """What lets an agent on a machine that reaches others through a proxy reach this one directly."""
+    """Where an HTTP proxy is set, `no_proxy` with this machine added, so the agent reaches compache."""
     if not any(env.get(n) or env.get(n.upper()) for n in _PROXIES):
         return {}
     given = env.get("no_proxy") or env.get("NO_PROXY") or ""
@@ -397,8 +397,9 @@ def prepared(
     """What to start an agent with, for a proxy at `origin`. `words` are its own arguments.
 
     Returns the changes to its environment, the arguments put ahead of its own
-    and where the proxy has to forward to. Where that is `decided`, what cannot
-    be told from its variables and files does not matter.
+    and where the proxy has to forward to. `decided` says that the caller has
+    said where to forward to, so what its variables and files leave unclear
+    does not matter.
     """
     given: dict = {}
     try:

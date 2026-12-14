@@ -1,10 +1,10 @@
-"""What agents' own files and arguments say of where their models are.
+"""The base URLs that a coding agent's own settings files and arguments name.
 
-`compache wrap` sends an agent's requests, and the key in them, on to where the
-agent itself would have sent them. Agents read many files for that, in orders
-that change. So a file is followed only where nothing speaks against it: where
-files say different things, or a project's says what nothing of the user's does,
-it is for the user to say.
+`compache wrap <agent>` sends an agent's requests, and the key in them, on to
+where the agent itself would have sent them. Agents read many files for that, in
+orders that change. So a file is followed only where nothing speaks against it:
+where files say different things, or a project's file names a base URL that
+nothing of the user's does, `Unclear` asks the user to say.
 """
 
 from __future__ import annotations
@@ -61,9 +61,11 @@ def asked(file: Path, name: str) -> Unclear:
 
 
 def settled(said: list[Said], given: dict, files_first: bool = False) -> dict:
-    """What files say of where the models are, by API, beside what the environment has `given`.
+    """The base URL by API that the user's own files in `said` name.
 
-    `files_first` says that they come before that.
+    Raises `Unclear` where two files differ, or where a project's file names one
+    that neither the user's files nor the environment's `given` do. Without
+    `files_first`, an API that `given` has is not looked for in files at all.
     """
     found: dict[str, Said] = {}
     said = [one for one in said if files_first or not given.get(one.api)]
@@ -116,7 +118,7 @@ def read(file: Path) -> dict:
 
 
 def at(value, *names):
-    """What stands at a path in a file that somebody wrote. None where it is something else."""
+    """The value at the path `names` in settings somebody wrote. None where a step on the way is no dict."""
     for name in names:
         value = value.get(name) if isinstance(value, dict) else None
     return value
@@ -135,9 +137,9 @@ def _real(path: Path) -> str:
 
 
 def _above(place: Path) -> tuple[list[Path], Path | None]:
-    """A folder and those above it, up to the root of its repository. That of the main checkout too.
+    """`place` and the folders above it, up to the root of its git repository, or of the disk without one.
 
-    Without a repository, up to the root of everything.
+    Also the main checkout's folder where `place` is in a worktree, else None.
     """
     found = [place, *place.parents]
     for k, folder in enumerate(found):
@@ -182,7 +184,7 @@ def toml(file: Path) -> dict:
 
 
 def over(under: dict, more: dict) -> dict:
-    """Settings with others laid over them."""
+    """`under` with `more` laid over it: nested tables are merged, anything else replaced."""
     found = dict(under)
     for name, value in more.items():
         before = found.get(name)
@@ -201,6 +203,7 @@ def _gemini_env(env: dict) -> Path | None:
 
 
 def gemini(env: dict, words=()) -> list[Said]:
+    """Gemini CLI's base URL, from the `.env` file it reads."""
     name, file = "GOOGLE_GEMINI_BASE_URL", _gemini_env(env)
     if file is None:
         return []
@@ -211,7 +214,11 @@ def gemini(env: dict, words=()) -> list[Said]:
 
 
 def gemini_hint(env: dict) -> str | None:
-    """What to do where Gemini CLI takes no base URL: unattended, and its settings do not say how it signs in."""
+    """What to tell a user whose Gemini CLI made no model call, or None.
+
+    Gemini CLI ignores a base URL until its settings say how it signs in. None where
+    they do, or where it signs in with Google or through Vertex AI.
+    """
     file, folder = _gemini_env(env), home(env) / ".gemini"
     for name in ("GOOGLE_GENAI_USE_GCA", "GOOGLE_GENAI_USE_VERTEXAI"):
         if (env.get(name) or (_in_env_file(file, name) if file else "")) == "true":
@@ -230,7 +237,7 @@ def gemini_hint(env: dict) -> str | None:
 
 
 def qwen(env: dict, words=()) -> list[Said]:
-    """The first `.env` file it meets, the user's, and the settings of both."""
+    """Qwen Code's base URLs: from the first `.env` file it meets going up, the user's own, and the settings of both."""
     name, names = "OPENAI_BASE_URL", (Path(".qwen") / ".env", ".env")
     here, mine = Path.cwd(), home(env)
     folder = Path(env.get("QWEN_HOME") or mine / ".qwen")
@@ -252,6 +259,7 @@ def qwen(env: dict, words=()) -> list[Said]:
 
 
 def opencode(env: dict, words=()) -> list[Said]:
+    """opencode's base URLs: from the user's config files, and the project's up to the repository root."""
     names, mine = ("opencode.json", "opencode.jsonc"), home(env)
     folders = [config(env) / "opencode", mine / ".opencode"]
     if env.get("OPENCODE_CONFIG_DIR"):
@@ -293,6 +301,7 @@ GOOSE = {
 
 
 def goose(env: dict, words=()) -> list[Said]:
+    """goose's base URLs, from its `config.yaml`."""
     file = config(env) / "goose" / "config.yaml"
     found, said = text(file), {}
     for api, names in GOOSE.items():
@@ -304,6 +313,7 @@ def goose(env: dict, words=()) -> list[Said]:
 
 
 def pi(env: dict, words=()) -> list[Said]:
+    """pi's base URLs, from its `models.json`."""
     folder = env.get("PI_CODING_AGENT_DIR") or home(env) / ".pi" / "agent"
     file = Path(folder) / "models.json"
     providers = read(file).get("providers")
@@ -387,7 +397,11 @@ def claude_env(env: dict, words=()) -> tuple[dict, set]:
 
 
 def claude(env: dict, words=()) -> list[Said]:
-    """What its settings name, which come before its environment."""
+    """The base URL that Claude Code's user settings name, which it takes over its environment.
+
+    Raises `Unclear` where a project's settings would send it elsewhere, or where its
+    arguments leave unknown whether the user's settings count.
+    """
     sources, known = _claude_sources(words)
     ours, own = dict(env), None
     for file, source, said in claude_settings(env):
@@ -482,7 +496,7 @@ def codex_settings(env: dict, words=()) -> dict:
     name = profile or told.get("profile") or found.get("profile")
     if isinstance(name, str) and re.fullmatch(r"[\w.-]+", name):
         found = over(found, toml(folder / f"{name}.config.toml"))
-        # As it was until it had files for them.
+        # Codex versions from before those files keep a profile under [profiles.<name>].
         named = at(found, "profiles", name)
         found = over(found, named if isinstance(named, dict) else {})
     found = over(found, told)

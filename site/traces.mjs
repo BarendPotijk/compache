@@ -7,6 +7,12 @@ const encoder = new TextEncoder();
 // Four bytes a token, plus a part's overhead, as the package estimates.
 const textTokens = text => Math.ceil(encoder.encode(text).length / 4), partTokens = text => textTokens(text) + 6;
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+// JSON as the package writes the tools it sizes, Python's `json.dumps(tools, ensure_ascii=False)`: a space after every
+// comma and colon, and only quotes, backslashes and control characters escaped, as JSON.stringify escapes them. A
+// number keeps JavaScript's spelling, two bytes short of Python's for a whole number written as a float (`1.0`).
+const pythonJson = value => Array.isArray(value) ? `[${value.map(pythonJson).join(', ')}]`
+  : isObject(value) ? `{${Object.entries(value).map(([key, v]) => `${JSON.stringify(key)}: ${pythonJson(v)}`).join(', ')}}`
+  : JSON.stringify(value);
 const rank = (values, q) => { const a = [...values].sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.max(0, Math.ceil(q * a.length) - 1))]; };
 function seconds(value) {
   if (value === undefined || value === null) return null;
@@ -27,6 +33,8 @@ function content(value) {
   }
   return [texts.filter(Boolean).join('\n\n'), results.filter(Boolean)];
 }
+// Messages as turns. A user message after an answer opens a turn. Retrieved text and tool results join the turn they
+// arrive in, or the first turn when they come before any question. A turn that was never answered is dropped.
 function turnsOf(messages) {
   const runs = []; let current = null, waiting = [];
   const close = () => { if (current?.answers.length) runs.push({start: current.start, end: current.end ?? current.start, input: current.questions.join('\n\n'), retrieved: current.retrieved, output: current.answers.join('\n\n'), calls: current.calls}); current = null; };
@@ -105,7 +113,7 @@ export function measure(rows, labels = []) {
   if (gaps.length) { scenario.gapMedianMinutes = Number(Math.max(.01, rank(gaps, .5)).toFixed(2)); scenario.gapP95Minutes = Number(Math.max(scenario.gapMedianMinutes, rank(gaps, .95)).toFixed(2)); scenario.gapDrawn = weightsFrom('gap', gaps); }
   const answer = rank(durations, .5); if (answer > 0) scenario.answerSeconds = Number(Math.min(86400, answer).toFixed(1));
   const perTurn = calls.length ? mean(calls) : 1; if (perTurn > 1) scenario.callsPerTurn = Number(Math.min(100, perTurn).toFixed(2));
-  const system = threads[0].system, tools = threads[0].tools; scenario.systemTokens = textTokens(system) + (tools.length ? textTokens(JSON.stringify(tools)) : 0);
+  const system = threads[0].system, tools = threads[0].tools; scenario.systemTokens = textTokens(system) + (tools.length ? textTokens(pythonJson(tools)) : 0);
   // Labels: per kind, the share of assessed turns that need an earlier part of it and how far back it lies.
   const known = new Map(threads.map(t => [t.id, t])), lags = {input: [], retrieval: [], output: []}; let assessed = 0, needing = 0;
   for (const row of labels) {

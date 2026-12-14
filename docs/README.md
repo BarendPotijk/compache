@@ -1,6 +1,6 @@
-# Compache documentation
+# compache documentation
 
-Compache chooses what conversation history to send to a model and when to keep its prompt cache warm. To integrate a chatbot, fit a policy on representative conversations, evaluate it on other threads, then apply it where your application sends model requests.
+compache chooses what conversation history to send to a model and when to keep its prompt cache warm. To integrate a chatbot, fit a policy on representative conversations, evaluate it on other threads, then apply it where your application sends model requests.
 
 [Run the quickstart](guide.md) · [Choose an integration](integrations.md) · [Explore the calculator](https://barendpotijk.github.io/compache/)
 
@@ -8,8 +8,8 @@ Compache chooses what conversation history to send to a model and when to keep i
 
 | I want to… | Start here | What I can verify |
 |---|---|---|
-| Try Compache locally | [Runnable examples](../examples/README.md) | A sample policy fits, a held-out replay reports cost and retention, and a chatbot can apply the policy |
-| Add it to an existing model client or framework | [Integration guide](integrations.md) | My application's model requests pass through Compache |
+| Try compache locally | [Runnable examples](../examples/README.md) | A sample policy fits, a held-out replay reports cost and retention, and a chatbot can apply the policy |
+| Add it to an existing model client or framework | [Integration guide](integrations.md) | My application's model requests pass through compache |
 | Keep control of model calls and scheduled jobs | [Application-managed sessions](sessions.md) | Each turn, tool round, and ping has an owner and a usage receipt |
 | Run it with Claude Code, Codex, or another agent | [Coding agents](agents.md) | The agent goes through the local proxy and its session appears in the record |
 
@@ -27,6 +27,6 @@ Compache chooses what conversation history to send to a model and when to keep i
 - [Calculator guide](calculator.md) explains editable assumptions and how to open a workload profile.
 - [Benchmarks](../benchmarks/README.md) and [comparisons](comparisons.md) give the datasets, baselines, answer scores and cost measurements.
 
-**Version.** These pages describe the source in this checkout, released as 0.15.4: `python -m pip install -U compache`. Releases before 0.15.2 predate `--min-retention` and the separate training and held-out retention fields. [Documentation shipped with 0.15.3](https://github.com/BarendPotijk/compache/tree/v0.15.3/docs). For a revision after the latest release, run `python -m pip install -e .` from the repository root.
+**Version.** These pages describe the source in this checkout. The latest release is 0.15.4: `python -m pip install -U compache`. What the source has beyond it is listed under Unreleased in the [changelog](../CHANGELOG.md); for that, run `python -m pip install -e .` from the repository root. Releases before 0.15.2 predate `--min-retention` and the separate training and held-out retention fields. [Documentation shipped with 0.15.3](https://github.com/BarendPotijk/compache/tree/v0.15.3/docs).
 
 Figures are generated from the [checked-in measurements](assets/data/) by [the figure script](../scripts/figures.py). The logo uses [Onest](https://github.com/googlefonts/onest) under the SIL Open Font License.

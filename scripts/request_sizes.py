@@ -92,6 +92,7 @@ def keep(policy, threads, labels):
 
 
 def requests(policy, recorded):
+    """Per turn of one recorded chat: the tokens sent and in the whole history, the parts archived, the cache found and the pings before it."""
     session, spec = policy.session("sample"), policy.spec
     lifetime = spec.cache_ttl_seconds
     rows, full, refreshed = [], 0, None

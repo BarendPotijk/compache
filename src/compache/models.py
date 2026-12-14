@@ -106,7 +106,12 @@ def _from_fields(fields) -> ModelSpec:
 
 
 def model_spec(model: Model) -> ModelSpec:
-    """A model spec from a known model name, a spec, a dict of its fields, or a JSON file of them."""
+    """A model spec from a known model name, a spec, a dict of its fields, or a JSON file of them.
+
+    A dated or gateway-prefixed name of a known model, such as
+    "anthropic/claude-sonnet-5-5-20261001", is that model. Fields left out of a dict take
+    `ModelSpec`'s defaults. An unknown name raises `ContractError`.
+    """
     if isinstance(model, ModelSpec):
         return model
     if isinstance(model, dict):
@@ -153,13 +158,13 @@ _OLD_CLAUDE = re.compile(r"claude-(?:instant|v?[0-4])")
 
 
 def binds_reasoning(model, budget: bool = False) -> bool:
-    """Whether a model's reasoning is only good behind what stood ahead of it when it was made.
+    """Whether a model's reasoning is kept only while everything before it is sent unchanged.
 
     So it is with Claude from 5.1 on: where an earlier message, the instructions or
     the tools have changed since, the provider drops the reasoning or refuses the
     request. https://platform.claude.com/docs/en/build-with-claude/preserved-thinking
-    `budget` says that a request gives it one, which those models take through a
-    gateway only, so that a name without a version is that of an older one.
+    `budget` says that the request sets a thinking budget. Those models take one only
+    through a gateway, so a Claude name without a version is then taken for an older model.
     """
     name = str(model or "").lower()
     if not _CLAUDE.search(name):

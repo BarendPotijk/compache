@@ -1,4 +1,8 @@
-"""Validate only the previously reusable input on an actual keep-warm call."""
+"""What `WorkloadSession.acknowledge_ping` makes of a ping's usage.
+
+A ping is judged against the input that was reusable before it was sent. The outcome decides
+whether later pings go out and which response the next request's input is counted from.
+"""
 
 from dataclasses import replace
 from pathlib import Path
@@ -125,6 +129,8 @@ class PingReceipts(unittest.TestCase):
     def test_first_ping_reads_prior_blocks_then_repeat_reads_larger_capacity(self):
         s = self.start()
         calls = tuple(self.meter_calls)
+        # The answer's request reported 2,048 input tokens, 256 of them the system prompt. The
+        # ping's 2,359 in whole 128-token blocks, 2,304, is what its repeat should read.
         self.assertTrue(
             s.acknowledge_ping(run_id="r", at=255, response=self.response())
         )
@@ -150,7 +156,7 @@ class PingReceipts(unittest.TestCase):
         self.policy = self.policy_for(
             700, 2, cache_block_tokens=1, context_tokens=131072, ping_output_tokens=5
         )
-        # Saved native Responses receipts across three independent Luna threads.
+        # Saved native Responses receipts across three independent gpt-6-luna threads.
         # Each call had three ordinary input tokens outside its read/write prefix.
         # Inject synthetic reasoning usage to check output cannot inflate the prefix.
         for seed_writes, ping_writes in ((8493, 46), (8415, 47), (8559, 49)):

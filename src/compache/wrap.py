@@ -237,7 +237,7 @@ def http_client(
         options.setdefault("timeout", inner.timeout)
         options.setdefault("follow_redirects", inner.follow_redirects)
     made = httpx.Client(transport=Transport(), **options)
-    # So that nothing puts compache in its path twice, and another `Live` can take over.
+    # What `wrap` and `compache.litellm` read to tell a client that carries compache, and to hand it to another `Live`.
     made._compache, made._compache_inner = live, inner
     return made
 
@@ -494,7 +494,7 @@ def start_pings(live: Live) -> None:
 
 
 def _forked() -> None:
-    """In a worker forked from a process that had started them: threads do not survive a fork."""
+    """Start the worker pool and the ping threads again in a forked child: threads do not survive a fork."""
     global _workers
     _workers = ThreadPoolExecutor(
         max_workers=_MOST_WORKERS, thread_name_prefix="compache"
@@ -511,6 +511,13 @@ def _forked() -> None:
 
 if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_forked)
+
+
+def _bare(client: Any) -> Any:
+    """The HTTP client that one with compache in its path was made around, or `client` itself."""
+    while getattr(client, "_compache", None) is not None:
+        client = client._compache_inner
+    return client
 
 
 def wrap(
@@ -531,7 +538,10 @@ def wrap(
     folder to record into or to learn from, and the share of turns to ask for a note. Pass a
     `live` to share one between several clients. `pings` lets a background
     thread send the policy's keep-warm pings. The `Live` is on the returned
-    client as `client.compache`.
+    client as `client.compache`. An OpenAI or Anthropic client is copied; a
+    Google GenAI client is changed in place and returned. A client that has
+    compache in its path already is handed to this `Live`, which replaces the
+    one it had.
     """
     if live is None:
         live = Live(policy, record=record, learn=learn, sample=sample, notes=notes)
@@ -542,18 +552,20 @@ def wrap(
     )
     if hasattr(client, "with_options") and isinstance(inner, httpx.Client):
         wrapped = client.with_options(
-            http_client=http_client(live, inner=inner, pings=pings)
+            http_client=http_client(live, inner=_bare(inner), pings=pings)
         )
     elif hasattr(client, "with_options") and isinstance(inner, httpx.AsyncClient):
         wrapped = client.with_options(
-            http_client=async_http_client(live, inner=inner, pings=pings)
+            http_client=async_http_client(live, inner=_bare(inner), pings=pings)
         )
     elif hasattr(api, "_httpx_client"):
         # The Google GenAI SDK takes its HTTP clients when it is built, so its own are replaced.
-        api._httpx_client = http_client(live, inner=api._httpx_client, pings=pings)
+        api._httpx_client = http_client(
+            live, inner=_bare(api._httpx_client), pings=pings
+        )
         if isinstance(getattr(api, "_async_httpx_client", None), httpx.AsyncClient):
             api._async_httpx_client = async_http_client(
-                live, inner=api._async_httpx_client, pings=pings
+                live, inner=_bare(api._async_httpx_client), pings=pings
             )
             options = getattr(api, "_http_options", None)
             if options is not None and hasattr(options, "httpx_async_client"):

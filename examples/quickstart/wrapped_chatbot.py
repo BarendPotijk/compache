@@ -1,4 +1,4 @@
-"""Send a chatbot conversation through Compache to an in-memory Anthropic endpoint."""
+"""Send a chatbot conversation through compache to an in-memory Anthropic endpoint."""
 
 import json
 
@@ -86,6 +86,7 @@ def main():
                 history.append({"role": "assistant", "content": reply.content[0].text})
                 now += 7200
 
+    # The recall turn's first request, before the model calls `reopen`.
     recall_messages = seen[first_request]["messages"]
     print(f"Application history: {len(history) // 2} user turns")
     print(f"Hinge number in original message: {'H-772' in history[0]['content']}")

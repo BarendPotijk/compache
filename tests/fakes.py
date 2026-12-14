@@ -1,9 +1,9 @@
 """A scripted model behind the wire formats compache speaks, with a prompt cache that behaves.
 
-`FakeModel` answers Chat Completions and Anthropic Messages bodies, whole or
-streamed, with usage from a simulated prefix cache: what a request shares with
-one sent inside the lifetime is read, the rest is written. `serve` puts it
-behind a local HTTP port, so SDK clients and the proxy can be run against it.
+`FakeModel` answers Chat Completions, Anthropic Messages, OpenAI Responses and Gemini
+bodies, whole or streamed, with usage from a simulated prefix cache: what a request shares
+with one sent inside the lifetime is read, the rest is written. `serve` puts it behind a
+local HTTP port, so SDK clients and the proxy can be run against it.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from compache.live import Result
 
+# The line a request for a note asks the model to fill in, as `compache.notes` writes it.
 NOTE_ASKED = "<!-- refs: LABELS -->"
 # A notice in a request: the reference of an archived part.
 NOTICE = re.compile(r"ctx:[0-9a-f]{24}")
@@ -33,11 +34,12 @@ def noticed(value) -> bool:
 
 
 def tokens(value) -> int:
+    """A rough token count: one for every four bytes of the value as JSON."""
     return len(json.dumps(value, ensure_ascii=False).encode()) // 4
 
 
 def unmarked(value):
-    """What is cached of a value: where the cache marks stand does not matter."""
+    """The value without its `cache_control` keys, which a cache does not compare."""
     if isinstance(value, dict):
         return {k: unmarked(v) for k, v in value.items() if k != "cache_control"}
     return [unmarked(v) for v in value] if isinstance(value, list) else value
@@ -83,18 +85,21 @@ TOO_MANY = "A maximum of 4 blocks with cache_control may be provided. Found {}."
 class FakeModel:
     """Replies from a script, and meters a prompt cache.
 
-    `script(request)` returns a dict with `text`, and optionally `tool` as
-    (name, arguments) for a tool call or `tools` for several, `refs` for the labels of a note, `cut`
-    for a reply the output limit ended, `reasoning` for a reply of the Responses API that
-    reasons first, `thinking` for how many tokens it reasons, and `status` with `error` for a refusal. `request` has the `body`, its `texts`
-    (every text of the conversation in order), the `last` text and `n`, the
-    number of the call. Without a script every reply is "Answer <n>.".
+    `script(request)` returns a dict with `text`, and optionally `tool` as (name, arguments)
+    for a tool call or `tools` for several, `refs` for the labels of a note, `cut` for a reply
+    the output limit ended, `reasoning` for a reply of the Responses API that reasons first,
+    `thinking` for how many tokens it reasons, and `status` with `error` for a refusal.
+    `request` has the `body`, its `texts` (every text of the conversation in order), the
+    `last` text and `n`, the number of the call. Without a script every reply is "Answer <n>.".
 
-    A request for Claude takes four cache marks. One with more is refused, and counted in `refused`.
+    A cache entry lives `ttl` seconds of `clock` after it was last written or read, and
+    nothing is written where what would be cached is shorter than `min_tokens`. A request for
+    Claude takes four cache marks. One with more is refused, and counted in `refused`.
 
-    `binds` says what Anthropic's API does with reasoning that was made behind
-    something else than a request holds ahead of it: "error" refuses the
-    request, "drop" leaves it out and counts it in `dropped`.
+    `binds` makes a Messages request check its thinking blocks as Anthropic's API does: a
+    block whose signature was made behind other tools, instructions or blocks than now stand
+    ahead of it is refused with a 400 under "error", or left out and counted in `dropped`
+    under "drop".
     """
 
     def __init__(self, script=None, *, ttl=300, clock=None, min_tokens=64, binds=None):
@@ -113,10 +118,11 @@ class FakeModel:
     def _meter(self, head, blocks, marked: int | None, marks=None) -> dict:
         """Read and written tokens for a request of `blocks` behind `head`, cached up to block `marked`.
 
-        With `marks`, the blocks that carry a cache mark, a provider's rules for
-        several of them: an entry is written at each, and looked for at most
-        twenty blocks back from each. An `Opening` has pieces that may carry a mark as well:
-        its tools and instructions, which a cache reads ahead of the conversation.
+        With `marks`, the indexes of the blocks that carry a cache mark, Anthropic's rules apply:
+        an entry is written at each mark, and looked for at most twenty blocks back from each.
+        With neither, every prefix is cached, as by a provider that caches by itself. An
+        `Opening` has pieces that may carry a mark as well: its tools and instructions, which a
+        cache reads ahead of the conversation.
         """
         now = self.clock()
         sums, running = [], hashlib.sha256(json.dumps(head, sort_keys=True).encode())
@@ -180,6 +186,7 @@ class FakeModel:
 
     @staticmethod
     def _behind(head, blocks) -> str:
+        """What a thinking block's signature begins with: a hash of all that stands ahead of it."""
         said = json.dumps([head, blocks], sort_keys=True).encode()
         return hashlib.sha256(said).hexdigest()[:16]
 
@@ -396,8 +403,8 @@ class FakeModel:
         }
         content = [{"type": "text", "text": made["text"]}] if made["text"] else []
         if made.get("thinking"):
-            # So many tokens of reasoning, enclosed, which later requests carry and pay for. It is bound
-            # to what the request held.
+            # A thinking block whose signature pads it to `thinking` tokens, which later requests
+            # carry and pay for. The signature begins with a hash of what the request held.
             enclosed = f"{self._behind(head[:2], blocks)}-{made['id']}-"
             enclosed = enclosed.ljust(4 * made["thinking"], "s")
             block = {"type": "thinking", "thinking": "", "signature": enclosed}
@@ -697,7 +704,7 @@ class FakeModel:
 
 
 def read_stream(chunks) -> dict:
-    """What an application gathers from a stream: its text, tool calls and how it ended."""
+    """What an application gathers from a Chat Completions or Messages stream: its text, tool calls and how it ended."""
     text, calls, ended, raw = "", {}, None, b"".join(chunks)
     for block in raw.decode().split("\n\n"):
         data = next(

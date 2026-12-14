@@ -269,6 +269,16 @@ class ReadTests(unittest.TestCase):
             with self.assertRaises(compache.ContractError):
                 transcripts.pull("someone", folder)
 
+    def test_a_time_that_is_not_one_is_an_error_and_no_traceback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            written(Path(folder) / "s-1.jsonl", claude_rows())
+            for flag in ("--since", "--until"):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    status = main(["pull", "claude", folder, flag, "yesterday"])
+                self.assertEqual((status, out.getvalue()), (1, ""))
+                self.assertIn("'yesterday': expected an ISO timestamp", err.getvalue())
+
 
 class ImportTests(unittest.TestCase):
     def test_past_sessions_join_a_record_as_sizes_and_times(self):

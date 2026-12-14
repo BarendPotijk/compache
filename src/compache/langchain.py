@@ -99,7 +99,10 @@ def _body(request) -> tuple[dict, list]:
 
 
 def _thinks(block: Any) -> dict | None:
-    """What Claude reasoned, enclosed, as it gave it. None for a block that holds something else."""
+    """A block of Claude's reasoning in the form Claude's API takes back, from any of LangChain's forms.
+
+    None for any other block, and for a `reasoning` block of LangChain's that has no signature.
+    """
     if not isinstance(block, dict):
         return None
     kind, extras = str(block.get("type")), block.get("extras")
@@ -210,10 +213,10 @@ def _claude(model) -> bool:
 
 
 def _marked(request, body: dict) -> tuple[Any, list, bool]:
-    """The cache marks an agent gives a request itself.
+    """The cache marks the agent put on a request itself.
 
-    The one for the whole request, those on what opens it, which are its instructions and tools,
-    and whether any stands within its conversation.
+    The one in its model settings for the whole request, those on its instructions and tools,
+    and whether any stands on a message of its conversation.
     """
     settings = getattr(request, "model_settings", None) or {}
     ahead: list = []
@@ -252,8 +255,8 @@ def _settings(live: Live, shown, request, body: dict) -> dict | None:
     """The request's model settings with Claude's cache mark, where the agent sets none. None to leave them.
 
     The middleware is where Claude learns what to cache: nothing else in the agent marks a
-    request, and without a mark the whole conversation is paid in full on every call. So it is
-    where an agent marks only its instructions or tools: they keep their marks, and the
+    request, and without a mark the whole conversation is paid in full on every call. An agent
+    that marks only its instructions or tools gets one too: they keep their marks, and the
     conversation behind them gets this one.
     """
     conversation = getattr(shown, "_conversation", None)
@@ -319,6 +322,11 @@ def middleware(live: Live | None = None):
                 return name, request, None
             try:
                 body, owners = _body(request)
+            except Exception:
+                if live.failed("a request was passed on unchanged"):
+                    raise
+                return name, request, None
+            try:
                 shown = live.show(_PATH, body, thread=name)
             except Exception:
                 # Raised under strict, where `Live` has counted what it raised itself.

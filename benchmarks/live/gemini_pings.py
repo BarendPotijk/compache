@@ -75,6 +75,7 @@ class Run:
         ]
 
     def ask(self, model, messages, limit, trial, step, started) -> str:
+        """Send one request and write its row. Returns the reply's text, or a stand-in."""
         if self.spent > self.budget:
             raise SystemExit(f"stopped: more than ${self.budget:.2f} billed")
         body = {

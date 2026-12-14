@@ -1,4 +1,4 @@
-"""The solver picks the cut and the ping count by replayed cost on its own threads."""
+"""The solver picks the cut, the ping count and the cache lifetime by replayed cost on its own threads."""
 
 import unittest
 from dataclasses import replace

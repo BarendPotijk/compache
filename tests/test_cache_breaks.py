@@ -1,4 +1,9 @@
-"""Known cache reuse, structural evidence, durable scope suppression and queued timers."""
+"""`CacheBreakChecker` on a user's return.
+
+Whether the request read what the cache should have held, when a miss switches off pings for the
+scope (kept in SQLite, without prompt text), and how a return in flight stops pings in every
+connection.
+"""
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace

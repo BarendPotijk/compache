@@ -5,7 +5,7 @@
     python run.py play --agent codex --tasks 1 2 3 --parts 4 --env .env
     python run.py report
 
-Every arm gets the same agent, the same task (tasks.py) and the same model. What each call
+Every arm gets the same agent, the same task (tasks.py, or swe.py with `--swe`) and the same model. What each call
 cost is read off the provider's bill on its way back, and the work is graded by hidden tests.
 
   none        the agent as it is, with its own caching
@@ -57,6 +57,7 @@ from compache.threads import canonical_usage  # noqa: E402
 from compache.transcripts import imported, pull  # noqa: E402
 
 ARMS = ("none", "compache", "learned", "headroom", "kompressor")
+# Kompressor 1.6.1's packaged settings, with an upstream for each of the two APIs the agents use.
 KOMPRESSOR = """
 [server]
 listen = "127.0.0.1:{port}"
@@ -112,7 +113,7 @@ def secret(args) -> str:
 
 
 class Bill:
-    """What a run's calls cost, and whether there is money left for more."""
+    """What the calls of one `play` command have cost, across all its runs, against its budget."""
 
     def __init__(self, budget: float):
         self.budget, self.spent, self.lock = budget, 0.0, threading.Lock()
@@ -123,7 +124,9 @@ class Bill:
 
 
 def provider(key: str, bill: Bill, log: Path) -> ThreadingHTTPServer:
-    """The provider as the last tool on the way sees it: puts the key in and reads the bill."""
+    """A local server in front of OpenRouter that puts the key in and reads the bill.
+
+    It logs each call's status, usage and cost to `log`, and answers 402 once the budget is spent."""
     context = ssl.create_default_context()
     if not context.get_ca_certs():
         context.load_verify_locations("/etc/ssl/cert.pem")
@@ -283,6 +286,79 @@ def at(server) -> str:
     return f"http://127.0.0.1:{server.server_address[1]}"
 
 
+# -- what it starts -------------------------------------------------------------
+
+# Agents and tools run in sessions of their own: neither Ctrl-C nor the runner's end reaches them.
+# Every one is noted here until its process group is ended, so that `play` ends what is left on its
+# way out, whatever that way is.
+GRACE_SECONDS = 5.0
+_GROUPS: set[subprocess.Popen] = set()
+_LOCK = threading.Lock()
+_STOPPING = threading.Event()
+
+
+def _keep(running: subprocess.Popen) -> subprocess.Popen:
+    """Note a process started in a session of its own. Once `play` is stopping, end it instead."""
+    with _LOCK:
+        _GROUPS.add(running)
+    if _STOPPING.is_set():
+        _end(running)
+        raise RuntimeError("stopped: nothing more is started")
+    return running
+
+
+def _signal(group: int, number: int) -> None:
+    try:
+        os.killpg(group, number)
+    except (ProcessLookupError, PermissionError):
+        # The group is gone. macOS answers EPERM for a group that holds only zombies.
+        pass
+
+
+def _end(*running: subprocess.Popen, grace: float | None = None) -> None:
+    """End the process groups of noted processes: SIGTERM, up to `grace` seconds for each leader to
+    go (GRACE_SECONDS by default), then SIGKILL to what is left in each group, and reap the leaders.
+
+    A group is ended once: after that its number may belong to another."""
+    with _LOCK:
+        mine = [r for r in running if r in _GROUPS]
+        _GROUPS.difference_update(mine)
+    for one in mine:
+        _signal(one.pid, signal.SIGTERM)
+    until = time.monotonic() + (GRACE_SECONDS if grace is None else grace)
+    for one in mine:
+        try:
+            one.wait(max(0.0, until - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            pass
+    for one in mine:
+        # What the leader started may outlive it in its group.
+        _signal(one.pid, signal.SIGKILL)
+        one.wait()
+
+
+def _end_all() -> None:
+    """End every process group that is noted and not ended yet."""
+    with _LOCK:
+        left = list(_GROUPS)
+    _end(*left)
+
+
+def _on_signals() -> dict:
+    """Make SIGTERM and SIGHUP leave `play` as an exception does, so that its `finally` runs.
+
+    Their default ends the runner at once and leaves the agents running. Returns the handlers
+    they had."""
+    if threading.current_thread() is not threading.main_thread():
+        return {}
+
+    def leave(number, frame):
+        if not _STOPPING.is_set():
+            raise SystemExit(128 + number)
+
+    return {n: signal.signal(n, leave) for n in (signal.SIGTERM, signal.SIGHUP)}
+
+
 # -- the tools ----------------------------------------------------------------
 
 
@@ -292,17 +368,22 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-def process(command: list[str], port: int, folder: Path, env: dict):
-    """A tool that runs on its own, once it listens."""
+def process(command: list[str], port: int, folder: Path, env: dict, tries: int = 900):
+    """Start a tool in a process group of its own, and return it once `port` takes connections.
+
+    A tool that does not listen after `tries` looks, or that exits, is ended and RuntimeError raised."""
     log = folder / "tool.log"
-    running = subprocess.Popen(
-        command,
-        env={"PATH": "/usr/bin:/bin", "HOME": str(folder.resolve()), **env},
-        stdout=open(log, "wb"),
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
-    )
-    for _ in range(900):
+    with open(log, "wb") as out:
+        running = _keep(
+            subprocess.Popen(
+                command,
+                env={"PATH": "/usr/bin:/bin", "HOME": str(folder.resolve()), **env},
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        )
+    for _ in range(tries):
         try:
             socket.create_connection(("127.0.0.1", port), 0.2).close()
             return running
@@ -310,11 +391,12 @@ def process(command: list[str], port: int, folder: Path, env: dict):
             if running.poll() is not None:
                 break
             time.sleep(0.1)
+    _end(running)
     raise RuntimeError(f"it did not start: {log.read_text()[-800:]}")
 
 
 def learn_from(args, which: str, learner: Learner) -> None:
-    """Fit on the sessions that the agent kept of other tasks, with nothing in between."""
+    """Fit `learner` on the sessions the agent kept in the `none` arm's runs of other tasks."""
     kept = {"claude": ".claude/projects", "codex": ".codex/sessions"}[args.agent]
     for folder in sorted((Path(args.past or args.work) / "runs").iterdir()):
         sessions = folder / "home" / kept
@@ -371,11 +453,9 @@ class Between:
             self.base = f"http://127.0.0.1:{port}"
 
     def end(self) -> dict:
+        """Stop it. For compache's arms, return its stats, its estimate without it, and the recipes."""
         if self.process is not None:
-            try:
-                os.killpg(self.process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+            _end(self.process)
         if self.server is not None:
             if self.live.pinger is not None:
                 self.live.pinger.stop()
@@ -454,7 +534,7 @@ RANDOM = (
 
 
 def inside(folder: Path) -> list[int]:
-    """The processes that work in a folder."""
+    """The PIDs of the processes whose working directory is in `folder`."""
     if Path("/proc/self/cwd").exists():
         said = [(p.name, _link(p / "cwd")) for p in Path("/proc").glob("[0-9]*")]
         return [int(pid) for pid, at in said if Path(at).is_relative_to(folder)]
@@ -481,7 +561,7 @@ def _link(path: Path) -> str:
 
 
 def sweep(folder: Path, over: int = 0, but: int = 0) -> None:
-    """End what works in a folder: all of it, or what holds more than so many megabytes.
+    """Kill the processes working in `folder`, except `but`: all, or with `over`, those above `over` MB.
 
     An agent's test runs outlive it, for hours and with gigabytes."""
     pids = [pid for pid in inside(folder) if pid != but]
@@ -500,15 +580,16 @@ def sweep(folder: Path, over: int = 0, but: int = 0) -> None:
 
 
 def wait(running, folder: Path, limit: float, over: int):
-    """How an agent's prompt ended. Nothing that it starts may grow without end."""
+    """Wait up to `limit` seconds for an agent's prompt, killing what it starts above `over` MB.
+
+    Returns its exit code, or "timeout" once its process group is killed."""
     until = time.time() + limit
     while time.time() < until:
         try:
             return running.wait(min(5, max(0.1, until - time.time())))
         except subprocess.TimeoutExpired:
             sweep(folder, over, but=running.pid)
-    os.killpg(running.pid, signal.SIGKILL)
-    running.wait()
+    _end(running, grace=0)
     return "timeout"
 
 
@@ -549,6 +630,7 @@ class Repository:
 
 
 def task_of(args, name: str):
+    """The task a name stands for: with `--swe` an issue, a session or a day, else a seed."""
     if args.swe:
         kind = swe.Day if args.day else swe.Session if args.session else swe.Issue
         return kind(Path(args.swe), name)
@@ -556,6 +638,7 @@ def task_of(args, name: str):
 
 
 def play_one(args, arm: str, which: str, repeat: int, key: str, bill: Bill) -> dict:
+    """Play one task through one arm, grade it, and add the result to `results.jsonl`."""
     work, asked = Path(args.work).resolve(), task_of(args, which)
     name = f"{args.agent}-{arm}-{which}-{repeat}" + (
         f"-p{args.parts}" if args.parts > 1 else ""
@@ -577,26 +660,32 @@ def play_one(args, arm: str, which: str, repeat: int, key: str, bill: Bill) -> d
         subprocess.run(["git", *who, "commit", "-qm", "task"], cwd=task, check=True)
     log = folder / "provider.jsonl"
     server = provider(key, bill, log)
-    between = Between(arm, at(server), folder, args, which)
+    between = None
     status, begun, said, pauses = None, time.time(), [], args.pause
     try:
+        between = Between(arm, at(server), folder, args, which)
         for k, prompt in enumerate(asked.prompts(args.parts)):
             if k < first:
                 continue
             if k:
-                time.sleep(pauses[(k - 1) % len(pauses)])
+                _STOPPING.wait(pauses[(k - 1) % len(pauses)])
+            if _STOPPING.is_set():
+                raise RuntimeError(f"stopped before prompt {k}")
             words, env = command(args, between.base, prompt, k > 0, home)
             with open(folder / f"out-{k}.txt", "wb") as out:
-                running = subprocess.Popen(
-                    [*shlex.split(args.sandbox), *words],
-                    cwd=task,
-                    env=env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=out,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
+                running = _keep(
+                    subprocess.Popen(
+                        [*shlex.split(args.sandbox), *words],
+                        cwd=task,
+                        env=env,
+                        stdin=subprocess.DEVNULL,
+                        stdout=out,
+                        stderr=subprocess.STDOUT,
+                        start_new_session=True,
+                    )
                 )
                 status = wait(running, folder.resolve(), args.limit, args.memory)
+                _end(running)
                 sweep(folder.resolve())
             said.append(
                 (folder / f"out-{k}.txt").read_bytes()[-300:].decode("utf-8", "replace")
@@ -604,8 +693,11 @@ def play_one(args, arm: str, which: str, repeat: int, key: str, bill: Bill) -> d
             with open(folder / "prompts.jsonl", "a", encoding="utf-8") as stream:
                 ended = {"prompt": k, "until": round(time.time(), 2), "status": status}
                 stream.write(json.dumps(ended) + "\n")
+        if _STOPPING.is_set():
+            # Broken off: not graded and not recorded, so that `--resume` gives the prompt again.
+            raise RuntimeError("stopped before grading")
     finally:
-        told = between.end()
+        told = between.end() if between is not None else {}
         server.shutdown()
         server.server_close()
         sweep(folder.resolve())
@@ -678,14 +770,27 @@ def play(args):
             if r["agent"] == args.agent and r["parts"] == args.parts:
                 done.add((r["arm"], r["task"], r["repeat"]))
     jobs = [job for job in jobs if job not in done]
-    # The arms of one task run one after the other, in an order that changes, so none is always first.
+    # In an order shuffled with a fixed seed, so that no arm is always first.
     random.Random(7).shuffle(jobs)
-    with ThreadPoolExecutor(args.workers) as pool:
+    _STOPPING.clear()
+    handlers = _on_signals()
+    pool = ThreadPoolExecutor(args.workers)
+    try:
         for made in [pool.submit(play_one, args, *job, key, bill) for job in jobs]:
             try:
                 made.result()
             except Exception as error:
                 print(f"a run failed: {error!r}", flush=True)
+    finally:
+        # Whatever the way out, Ctrl-C and SIGTERM included: the queued runs are dropped, no run
+        # starts anything more, and every agent and tool still running is ended before the runs
+        # under way are waited for.
+        _STOPPING.set()
+        pool.shutdown(wait=False, cancel_futures=True)
+        _end_all()
+        pool.shutdown(wait=True)
+        for number, handler in handlers.items():
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)
 
 
 # -- report ---------------------------------------------------------------------

@@ -82,7 +82,7 @@ def _same_lifetime(live: Live) -> None:
 def make(live: Live | None = None):
     """The engine, for Hermes' own `ctx.register_context_engine`.
 
-    Hermes is imported only here, so that the package installs without it.
+    Hermes is imported when the engine is made, so that the package installs without it.
     """
     from agent.context_engine import ContextEngine
 

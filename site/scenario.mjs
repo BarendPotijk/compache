@@ -48,7 +48,8 @@ const GROUPS = {model: DEFAULTS.model, app: RULES, policy: {questions: null, ans
 // Settings that are the median and the 95th percentile of one distribution.
 const SPREADS = [['gapMedianMinutes', 'gapP95Minutes'], ['tokenMedian', 'tokenP95'], ['plannedTurns', 'plannedTurnsP95'], ...['input', 'retrieval', 'output'].map(kind => [`${kind}DependencyTurnsBack`, `${kind}DependencyTurnsBackP95`])];
 const spell = value => value === null ? 'all' : String(value);
-// One setting as a link spells it. A name that is no setting keeps its text, and `configure` refuses it by name.
+// One setting's value from a link's text, read as the type of its default `like`. A name that is no setting keeps its
+// text, and `configure` refuses it by name.
 function read(text, like, key) {
   if (like === undefined || typeof like === 'string') return text;
   if (typeof like === 'boolean') {

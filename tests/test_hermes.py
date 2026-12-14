@@ -20,7 +20,7 @@ from test_live import SEARCH, SYSTEM, Clock, fitted, looping, passage
 
 
 def stand_in():
-    """`agent.context_engine` as far as a context engine needs it: the abstract base and its defaults."""
+    """`agent.context_engine` from HERMES_REPO, or a stand-in put in `sys.modules`: the abstract base and its defaults."""
     if os.environ.get("HERMES_REPO"):
         sys.path.insert(0, os.environ["HERMES_REPO"])
         import agent.context_engine
@@ -451,10 +451,6 @@ class HermesTests(unittest.TestCase):
                 self.assertIs(clone.live, engine.live)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class HermesAgentPolicyTests(unittest.TestCase):
     def test_an_agent_policy_offers_the_tool_in_an_agent_s_words(self):
         stand_in()
@@ -470,3 +466,7 @@ class HermesAgentPolicyTests(unittest.TestCase):
             chat[0]["description"], _REOPEN_TOOL["function"]["description"]
         )
         self.assertEqual(agentic[0]["name"], "reopen")
+
+
+if __name__ == "__main__":
+    unittest.main()

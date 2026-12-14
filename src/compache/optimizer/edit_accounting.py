@@ -1,19 +1,19 @@
-"""Per-session local measurements and edit arithmetic for a known sent view."""
+"""A session's token counts per part, and the input estimate for a new view.
+
+The estimate starts from the provider's reported input for a view already sent
+and adds the parts added since, less those removed.
+"""
 
 from __future__ import annotations
 
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import TYPE_CHECKING
 
 from compache.errors import ContractError
 
 from .contracts import ModelSpec, number
-from .parts import Source, placeholder, wire_part
-
-if TYPE_CHECKING:
-    from .retention import RecipeView
+from .parts import RecipeView, Source, placeholder, wire_part
 
 
 @dataclass(frozen=True)
@@ -25,12 +25,14 @@ class _Block:
 
 
 class PartMeter:
-    """Remember the sent projection and a bounded number of alternate blocks.
+    """Token counts per part, kept for one session.
 
-    A host counter must measure one complete rendered Source with the same
-    deterministic local ruler for the session's lifetime. The default uses
-    ModelSpec.part_tokens. Keys use part identity for lookup, then validate
-    content and metadata before reusing the previous measurement.
+    It keeps the blocks of the last sent view, up to `max_entries` other
+    measurements (full or archived), and up to as many counts from the host.
+    `count_part_tokens`, if given, must count one complete rendered Source the
+    same way for the session's lifetime. The default is ModelSpec.part_tokens.
+    A part is looked up by its ID, and a count is reused only while the part's
+    content and metadata are unchanged.
     """
 
     def __init__(self, spec: ModelSpec, count_part_tokens=None, *, max_entries=2048):
@@ -153,6 +155,12 @@ class InputAnchor:
 
 @dataclass(frozen=True)
 class InputEstimate:
+    """An input-token estimate and how it was reached.
+
+    `source` is "reported_input_plus_edits" when it builds on an anchor, else
+    "local_estimate", with the reason in `fallback_reason`.
+    """
+
     source: str
     local_tokens: int
     tokens: int
@@ -186,10 +194,13 @@ class InputEstimate:
 def estimate_input(
     view: RecipeView, anchor: InputAnchor | None = None
 ) -> InputEstimate:
-    """Apply typed body edits and the header/framing delta to a measured input.
+    """Estimate the provider's input count for `view` from the anchor's reported count.
 
-    The local ruler is additive over blocks. Matching moved blocks keep their
-    size in this calculation. Cache reads use a separate ordered-prefix match.
+    The estimate is the reported count, plus the local tokens of the parts added
+    or changed since the anchored view, less those of the parts removed, plus the
+    change in overhead tokens. A part that only moved keeps its size. Without a
+    usable anchor, or when the removals use up the reported count, the local
+    count is returned. Cache reads are matched separately, on the ordered prefix.
     """
     body = sum(view.part_tokens)
     local = view.overhead_tokens + body
@@ -297,7 +308,10 @@ class EditErrorHistory:
         return "append" if estimate.added_tokens else "unchanged"
 
     def allowance(self, kind) -> tuple[int, int]:
-        """Return sample count and nearest-rank p95 of positive undercounts."""
+        """Return the sample count and the nearest-rank p95 of the undercounts.
+
+        Overcounts are kept as zero undercounts, so they count toward the rank.
+        """
         if kind == "local":
             return 0, 0
         if kind not in self._samples:

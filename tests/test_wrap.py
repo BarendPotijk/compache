@@ -1,7 +1,7 @@
 """compache inside the provider SDKs, run against a local stand-in for the provider.
 
 These tests need the SDKs themselves and are skipped where they are not installed:
-`pip install openai anthropic google-genai langchain langchain-openai langgraph`.
+`pip install openai anthropic boto3 google-genai aiohttp langchain langchain-openai langgraph`.
 """
 
 import asyncio
@@ -468,7 +468,8 @@ class OpenAITests(SdkCase):
         client, asked, _ = self.silent(0)
 
         async def broken_off():
-            # As a loop leaves it that keeps no generator of httpx's.
+            # Read one piece through the transport itself, so httpx leaves no generator for the
+            # loop to close.
             response = await client._transport.handle_async_request(asked)
             await response.stream.__aiter__().__anext__()
 
@@ -766,13 +767,10 @@ class LangChainTests(SdkCase):
                     self.clock.at += 3600
                 self.assertEqual(answers, [f"Answer {n}." for n in range(1, 5)])
                 self.check(answers)
-                # The graph's thread ID named the conversation: one thread, under that name's hash.
+                # `check` found one thread: the graph's thread ID named the conversation. Nor does
+                # the graph's own state hold a note.
                 state = agent.get_state(config).values["messages"]
                 self.assertNotIn("refs", json.dumps([m.content for m in state]))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 @unittest.skipUnless(
@@ -921,6 +919,55 @@ class CancelTests(unittest.TestCase):
         self.assertFalse(seen["finished"].is_set())
 
 
+class WrapAgainTests(unittest.TestCase):
+    """A client that carries compache already, wrapped again, is handed to the new `Live`."""
+
+    def provider(self):
+        model = FakeModel(lambda request: {"text": "Fine."})
+        url, stop = serve(model)
+        self.addCleanup(stop)
+        return model, url
+
+    @unittest.skipUnless(has("openai"), "needs the OpenAI SDK")
+    def test_a_client_wrapped_again_has_only_the_new_live_in_its_path(self):
+        import openai
+
+        model, url = self.provider()
+        first, second = Live(), Live()
+        client = openai.OpenAI(api_key="key", base_url=url + "/v1", max_retries=0)
+        client = wrap(wrap(client, live=first), live=second)
+        client.chat.completions.create(
+            model="gpt-6-luna", messages=[{"role": "user", "content": "Hello"}]
+        )
+        self.assertEqual(len(model.bodies), 1)
+        self.assertEqual((first.stats["calls"], second.stats["calls"]), (0, 1))
+
+    @unittest.skipUnless(has("google.genai"), "needs the Google GenAI SDK")
+    def test_a_gemini_client_wrapped_twice_has_only_the_second_live_in_its_path(self):
+        from google import genai
+        from google.genai import types
+
+        model, url = self.provider()
+        first, second = Live(), Live()
+        client = genai.Client(
+            api_key="key", http_options=types.HttpOptions(base_url=url)
+        )
+        # The GenAI client is changed in place: wrapping it twice is wrapping it again.
+        wrap(client, live=first)
+        wrap(client, live=second)
+        client.models.generate_content(model="gemini-2.5-flash-lite", contents="Hello")
+
+        async def run():
+            await client.aio.models.generate_content(
+                model="gemini-2.5-flash-lite", contents="Hello again"
+            )
+            await client.aio.aclose()
+
+        asyncio.run(run())
+        self.assertEqual(len(model.bodies), 2)
+        self.assertEqual((first.stats["calls"], second.stats["calls"]), (0, 2))
+
+
 class ForkTests(unittest.TestCase):
     def test_a_forked_worker_starts_its_pings_again(self):
         from compache import wrap as _unused  # noqa: F401
@@ -942,3 +989,7 @@ class ForkTests(unittest.TestCase):
         self.assertIsNot(live.pinger, before)
         self.assertTrue(live.pinger._thread.is_alive())
         self.assertIsNot(module._workers, workers)
+
+
+if __name__ == "__main__":
+    unittest.main()

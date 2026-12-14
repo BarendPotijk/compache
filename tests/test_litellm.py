@@ -291,7 +291,8 @@ class LiteLLMTests(unittest.TestCase):
 
         def observe(path, body, reply, **more):
             if len(body["messages"]) == 1:
-                # The first call is the slow one to be heard, as a thread that starts late is.
+                # The first call is slow to hear, as when its thread starts late: heard out of order,
+                # it would come after the others.
                 time.sleep(0.05)
             heard.append(len(body["messages"]))
 

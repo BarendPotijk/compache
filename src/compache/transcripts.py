@@ -126,7 +126,7 @@ def _claude(path: Path) -> Iterator[dict]:
 
 
 def _unnamed(messages: list[dict]) -> list[dict]:
-    """Messages without a model that is none, as replies Claude Code wrote itself have."""
+    """The messages but the replies Claude Code wrote itself (model `<synthetic>`), without unset fields."""
     made = []
     for message in messages:
         if message["role"] == "assistant":
@@ -274,7 +274,10 @@ def _moment(value) -> float:
         return value.timestamp()
     if isinstance(value, (int, float)):
         return float(value)
-    found = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    try:
+        found = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ContractError(f"{value!r}: expected an ISO timestamp") from exc
     return (found if found.tzinfo else found.replace(tzinfo=timezone.utc)).timestamp()
 
 
@@ -364,6 +367,7 @@ def imported(folder: str | Path, agent: str, source=None, **window) -> dict:
                     "results": step.results,
                     "bytes": step.bytes,
                     "output_tokens": step.output_tokens,
+                    # The result `<thread>:<turn>:retrieval:<k>` is `R<turn>.<k>` in a record.
                     "needs": None
                     if step.needs is None
                     else [

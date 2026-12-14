@@ -64,6 +64,7 @@ THREAD_HEADERS = (
     "x-opencode-session-id",
     "agent-session-id",
 )
+# Request headers that are not passed on: those of the connection, and those set anew for the provider.
 _HOP = {
     "connection",
     "keep-alive",
@@ -79,6 +80,7 @@ _HOP = {
 }
 # Paths as they come from an SDK whose base URL was set without the API's version.
 _UNVERSIONED = ("/messages", "/chat/completions", "/responses", "/models")
+# Response headers that describe a body this module may have rewritten, or the connection it came on.
 _BODY = {
     "content-length",
     "content-encoding",
@@ -129,8 +131,12 @@ def _elsewhere(api: str, headers, path: str) -> bool:
     return bool(keys) and not any(_KEYS[api].search(k) for k in keys)
 
 
+class _Undecodable(ValueError):
+    """A request body in an encoding this Python cannot decode: compache's gap, not the caller's fault."""
+
+
 def _decoded(raw: bytes, encoding: str | None) -> bytes:
-    """A request body as JSON text. One in an encoding this Python does not read passes as it came."""
+    """A request body without its gzip or zstd encoding. `_Undecodable` for one this Python cannot decode."""
     encoding = (encoding or "identity").strip().lower()
     if encoding == "gzip":
         return gzip.decompress(raw)
@@ -145,9 +151,9 @@ def _decoded(raw: bytes, encoding: str | None) -> bytes:
                 found = found.ZstdDecompressor()
                 return found.stream_reader(io.BytesIO(raw)).read()
             return found.decompress(raw)
-        raise ValueError("no zstd here")
+        raise _Undecodable("zstd needs Python 3.14 or the zstandard package")
     if encoding != "identity":
-        raise ValueError(f"unknown encoding {encoding}")
+        raise _Undecodable("this proxy decodes gzip and zstd only")
     return raw
 
 
@@ -184,6 +190,7 @@ def _metrics(live: Live) -> str:
 
 
 def _thread(headers, body) -> str | None:
+    """The conversation's name: the first of `THREAD_HEADERS` sent, else the body's `prompt_cache_key` or `session_id`."""
     for name in THREAD_HEADERS:
         if headers.get(name):
             return headers[name]
@@ -310,6 +317,7 @@ class _Upstream:
         raise AssertionError("not reached")
 
     def __call__(self, payload, raw: bytes | None = None) -> Result:
+        """Send the request with `raw` as its body, or else `payload` as JSON."""
         body = raw
         if raw is None and payload is not None:
             body = json.dumps(payload).encode()
@@ -485,8 +493,15 @@ def serve(
                 and raw
                 and wire.dialect_for(self.path) is not None
             ):
+                encoding = headers.get("content-encoding")
                 try:
-                    body = json.loads(_decoded(raw, headers.get("content-encoding")))
+                    body = json.loads(_decoded(raw, encoding))
+                except _Undecodable as error:
+                    # compache cannot read it, so no policy is applied to it: counted, and said once.
+                    live.passed(
+                        f"encoding {encoding}",
+                        f"requests with a body in {encoding} pass unchanged: {error}",
+                    )
                 except Exception:  # noqa: BLE001
                     # Whatever is wrong with it is for the provider to say.
                     body = None

@@ -44,7 +44,8 @@ The held-out conversations of the [live runs](../live/README.md), through the to
 | Headroom and compache | Both |
 
 ```sh
-# In an environment with headroom-ai[proxy], anthropic and openai. Everything after --policy is as in benchmarks/live.
+# In an environment with headroom-ai[proxy], anthropic and openai. Flags other than --arms, --policy,
+# --kompressor and --figure are those of benchmarks/live/run.py.
 python benchmarks/compare/live.py play --work runs --data docchat-mixed --env .env \
   --policy runs/policy-claude-haiku-5-5-tool-backward.json --kompressor ./kompressor
 python benchmarks/compare/live.py report --work runs --figure docs/assets/data/compare-live.json

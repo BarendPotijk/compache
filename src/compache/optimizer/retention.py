@@ -1,4 +1,8 @@
-"""Render causal checkpoints and evaluate historical evidence retained before recovery."""
+"""Retention recipes: which earlier parts of a request to archive.
+
+`render_recipe` applies one to a request. `fit_recipes` scores candidates on labelled
+training threads by the share of each turn's required evidence they keep.
+"""
 
 from bisect import bisect_left
 from collections import defaultdict
@@ -11,8 +15,8 @@ from .contracts import DEFAULT_MIN_RETENTION, ModelSpec, number
 from .edit_accounting import PartMeter
 from .parts import (
     NOTICE_BYTES,
+    RecipeView,
     Request,
-    Source,
     placeholder,
     protected_sources,
     wire_part,
@@ -40,8 +44,9 @@ __all__ = [
 class RetentionRecipe:
     """Counts of completed runs to retain per type; None keeps all of that type.
 
-    A part of at most `keep_under_tokens` tokens is never archived: a small part
-    costs little to keep, and under a placeholder's size it costs less.
+    Retrievals are counted in completed runs that had retrievals. A part of at
+    most `keep_under_tokens` tokens is never archived: a small part costs little
+    to keep, and under a placeholder's size it costs less.
     """
 
     input_runs: int | None = None
@@ -49,7 +54,8 @@ class RetentionRecipe:
     retrieval_runs: int | None = None
     protect_query_matches: bool = False
     keep_under_tokens: int = 0
-    # Completed answers whose explicitly cited, still-visible retrievals survive a cut.
+    # Answers from up to this many runs back keep the still-visible retrievals they
+    # cite: 0 keeps none, None keeps them for every answer.
     cited_answer_runs: int | None = 0
 
     def __post_init__(self):
@@ -156,8 +162,8 @@ def evidence_windows(threads, labels, quantiles=(0.8, 0.85, 0.9, 0.95, 0.975, 1.
     For every requirement that needs history, the smallest window on one kind
     that could still satisfy it is how far back its evidence of that kind lies.
     The windows returned are the look-backs that cover each quantile of those
-    requirements. A fixed ladder can step straight over the range where
-    retention moves from one floor to the other. These do not.
+    requirements. The fixed 1, 2, 5, 10 ladder can step over the window at
+    which retention crosses the floor. These windows sit where the evidence is.
     """
     by_thread = defaultdict(list)
     for label in labels:
@@ -235,22 +241,6 @@ def size_ladder(threads, spec, quantiles=(0.25, 0.5, 0.75)):
     return (0, *sorted(n for n in picked if 0 < n < sizes[-1]))
 
 
-@dataclass(frozen=True)
-class RecipeView:
-    thread_id: str
-    run_id: str
-    model: str
-    parts: tuple[Source, ...]
-    full_part_ids: frozenset[str]
-    archived_ids: frozenset[str]
-    wire: tuple[str, ...]
-    part_tokens: tuple[int, ...]
-    overhead_tokens: int
-    tokens: int
-    wire_bytes: int
-    part_wire_bytes: tuple[int, ...] = ()
-
-
 def _checkpoint(request, recipe, archived, pins, spec):
     """Apply one cut to the mutable `archived` and `pins` sets and return `archived`."""
     archived.difference_update(pins)
@@ -311,12 +301,14 @@ def render_recipe(
     overhead_tokens=0,
     part_meter: PartMeter | None = None,
 ) -> RecipeView:
-    """Render a preview. Commit its archived_ids only when the host chooses it.
+    """Render `request` with a notice in place of each archived part. Nothing is stored.
 
-    Cutting replaces removable old parts with version-bound, thread-scoped handles.
-    Extending a checkpoint applies no new cuts. Explicit host pins may restore a
-    prior source on a cut. A query match protects a still-visible source on a cut.
-    Rendered parts stay in canonical order and the current sources remain verbatim.
+    `archived_ids` are the parts archived so far. With `cut`, the recipe archives
+    more, except the parts it protects (query matches, cited retrievals), and the
+    parts in `protected_ids` stay or come back. Without it, nothing changes. A notice's
+    handle is bound to the thread and to the part's content and version. Parts
+    keep their order and the current run's parts are never archived. The caller
+    keeps the view's `archived_ids` only once it sends that view.
     """
     if request.model != spec.model_id:
         raise ContractError("recipe token ruler belongs to a different model")
@@ -395,8 +387,8 @@ def matched_prefix_tokens(
         raise ContractError("stable overhead exceeds the configured request framing")
     common = stable_overhead_tokens
     # Source equality includes document/version/chunk metadata that a host may
-    # send alongside the wire body. Changing a citation can invalidate a prefix
-    # even when the body text happens to be identical.
+    # send alongside the wire body. Changing a retrieval's document, version or
+    # chunk ID can invalidate a prefix even when the body text is identical.
     for old, new, count in zip(previous.parts, current.parts, current.part_tokens):
         if old != new:
             break
@@ -447,11 +439,12 @@ class _Window:
 
 
 def _key(window, recipe):
-    """A window that never cuts is the same table at every size."""
+    """Table key of one window. A window that never cuts is one table at every size."""
     return (window, recipe.keep_under_tokens if window is not None else 0)
 
 
 def _retrieval_key(recipe):
+    """Table key of a retrieval window and the settings that move its archive turns."""
     window = recipe.retrieval_runs
     if window is None:
         return (None, False, 0, 0)
@@ -575,12 +568,13 @@ def _measure_recipes(
     unknowns="excluded",
     tradeoff_floor=None,
 ):
-    """Evaluate each irreversible checkpoint rule on training inputs and frozen outcomes.
+    """Score each recipe on the training threads against their labels.
 
     Each recipe cuts at every training turn and carries its own archive across
-    turns. No future labels enter the cut. An unaltered full history is the
-    fallback. The floor is an empirical coverage criterion. Threads are scored
-    one at a time, so `threads` may be a generator over a corpus too large to hold.
+    turns. No later label enters a cut. A recipe that keeps everything is always
+    eligible. Coverage, which the floor applies to, is the share of requirements
+    on history whose evidence is still in view. Threads are scored one at a
+    time, so `threads` may be a generator over a corpus too large to hold.
 
     `unknowns` says how evidence nobody could assess enters the floor.
     With "excluded" the floor applies to assessed requirements only. With
@@ -589,8 +583,8 @@ def _measure_recipes(
     Both figures are always reported. A turn without a label is unsampled: it is
     counted in the report and enters neither side of the ratio.
     `max_unknown_change_rate` is an optional stricter cap on the share of
-    unassessable turns, unlabelled ones included, that a recipe may change. Zero
-    is the original rule, under which a single such turn rejects the recipe.
+    unassessable turns, unlabelled ones included, that a recipe may change. At
+    zero, a single such turn rejects the recipe.
 
     `tradeoff_floor` admits a recipe between it and `retention_floor` as a
     candidate that must pay for what it loses. Every lost requirement is priced
@@ -880,21 +874,22 @@ def fit_recipes(
     unknowns="excluded",
     select="supplied",
 ):
-    """Approve an action set whose worst combined retention passed the training floor.
+    """Score recipes on training threads and admit those that may be used together.
 
-    A runtime that alternates independently adequate irreversible cuts may lose
-    evidence from both. The shortest typed windows with only shared protections,
-    applied at every turn, bound the surviving evidence for any mixture.
+    A runtime that switches between recipes that each pass may lose evidence
+    under both. The envelope of a set of recipes, the shortest window of each
+    kind with only the protections they all share, applied at every turn,
+    bounds the evidence kept under any mix of them.
 
-    `select="supplied"` admits candidates in the supplied order while that bound
-    holds. `select="cheapest"` admits at most one recipe: the cheapest candidate
-    among those that save tokens and whose cut met at least one assessed
-    requirement. Without `tradeoff_floor` every candidate passes `retention_floor`
-    and the cheapest has the fewest projected training tokens. With it, a recipe
-    down to that lower floor also competes, and the cheapest has the fewest
-    expected tokens once each requirement it loses is charged a request to
-    recover it. The winner sits near a floor by construction, so check its
-    retention on held-out threads.
+    `select="supplied"` admits candidates in the supplied order while the
+    envelope of those admitted passes. `select="cheapest"` admits at most one
+    recipe: the cheapest candidate among those that save tokens and whose cut
+    met at least one assessed requirement. Without `tradeoff_floor` every
+    candidate passes `retention_floor` and the cheapest has the fewest projected
+    training tokens. With it, a recipe down to that lower floor also competes,
+    and the cheapest has the fewest expected tokens once each requirement it
+    loses is charged a request to recover it. The winner sits near a floor by
+    construction, so check its retention on held-out threads.
     """
     if select not in ("supplied", "cheapest"):
         raise ContractError("select must be 'supplied' or 'cheapest'")
@@ -993,4 +988,5 @@ def fit_recipes(
 
 
 def fit_recipe(threads, labels, spec, recipe, **kwargs):
+    """Score one recipe alone, as `fit_recipes` does."""
     return fit_recipes(threads, labels, spec, [recipe], **kwargs)[0]

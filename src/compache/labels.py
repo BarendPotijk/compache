@@ -5,9 +5,10 @@ One JSON object per labelled run:
     {"thread_id": "t-17", "run": 7, "needs": [["t-17:3:output"], ["t-17:2:retrieval:1"]]}
 
 `needs` lists alternatives. Any one of them, with all of its parts in view, is
-enough to answer the turn. `[]` means the turn needs nothing earlier and `null`
-means nobody could tell. A part is its ID, or `{"part_id", "quote"}` when the
-validator should check a verbatim quote from it.
+enough to answer the turn, and a bare part in `needs` is an alternative of its
+own. `[]` means the turn needs nothing earlier and `null` means nobody could
+tell. A part is its ID, or `{"part_id", "quote"}` when the validator should
+check a verbatim quote from it.
 
 The fit reads the canonical form, which `normalize_label` produces: a
 `status` and `task_requirements`, each with `historical_context_needed` and
@@ -50,7 +51,7 @@ def _target(part: dict) -> dict:
 def build_packet(thread: Thread | dict, target_run_id: str) -> dict:
     """Everything a labeller may see for one run: its question, its answer and its request.
 
-    Later runs, split names and anything outside the request are left out.
+    Later runs, the thread's `scenario_id` and anything outside the request are left out.
     """
     if isinstance(thread, dict):
         thread = Thread(thread)

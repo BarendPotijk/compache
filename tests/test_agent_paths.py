@@ -66,7 +66,7 @@ class NameTests(unittest.TestCase):
     """Several agents under one session name, at the same time."""
 
     def play(self, thread, fork=False, same=True, unique=True, shape=Claude):
-        """What three agents sent that was not read from the cache, and how many sessions were begun."""
+        """What three agents sent that was not read from the cache, and how many conversations compache keeps."""
         clock = Clock()
         model = FakeModel(worker(30), clock=lambda: clock.at)
         usages: list = []
@@ -1197,7 +1197,7 @@ class ReasoningItemTests(unittest.TestCase):
         return {"id": f"call_{k}{name:a<20}", "type": "function", "function": function}
 
     def play(self, stream, beside, part):
-        """Six calls that reason. The fifth looks back. Returns what the last request holds."""
+        """Six calls that reason. The fifth looks back. Returns how many requests went out and the last one's messages."""
         live, app, sent = compache.Live(policy(rounds=2)), Chat(), []
         app.ask("Go")
 
@@ -2014,7 +2014,7 @@ class ShapeTests(unittest.TestCase):
 
 
 class ChatTests(unittest.TestCase):
-    """A chat's application has one line of it, whatever it renders anew."""
+    """Each turn of a chat is on record once, however its application renders the history anew."""
 
     def play(self, shape, change):
         """A chat of eight turns, each of which searches twice."""
@@ -2094,7 +2094,7 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(sum(runs), 8)
 
     def test_the_next_question_stands_beside_a_result(self):
-        """Anthropic's API has the answer to a tool the application shows something with in the user's message."""
+        """On Anthropic's API the result of a tool that only shows something comes in the user's next message."""
         from test_live import SYSTEM, fitted, passage
 
         clock = Clock(1_980_000_000.0)
