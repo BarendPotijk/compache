@@ -9,15 +9,11 @@ from __future__ import annotations
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import TYPE_CHECKING
 
 from compache.errors import ContractError
 
 from .contracts import ModelSpec, number
-from .parts import Source, placeholder, wire_part
-
-if TYPE_CHECKING:
-    from .retention import RecipeView
+from .parts import RecipeView, Source, placeholder, wire_part
 
 
 @dataclass(frozen=True)

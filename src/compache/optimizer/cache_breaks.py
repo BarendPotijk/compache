@@ -20,7 +20,7 @@ from threading import RLock
 
 from compache.errors import ContractError
 from .contracts import digest, number
-from .distribution import modeled_read_tokens
+from .pricing import modeled_read_tokens
 
 
 logger = logging.getLogger(__name__)

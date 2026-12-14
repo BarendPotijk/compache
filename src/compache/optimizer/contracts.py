@@ -37,30 +37,6 @@ def digest(value: object) -> str:
     return hashlib.sha256(canonical(value).encode()).hexdigest()
 
 
-class FrozenDict(dict):
-    """Immutable JSON object with shareable nested arrays for repeated gate calls."""
-
-    def _refuse(self, *args, **kwargs):
-        raise TypeError("immutable fitted artifact")
-
-    __setitem__ = __delitem__ = clear = pop = popitem = setdefault = update = (
-        __ior__
-    ) = _refuse
-
-    def __deepcopy__(self, memo):
-        return self
-
-
-def freeze_json(value):
-    if isinstance(value, FrozenDict):
-        return value
-    if isinstance(value, dict):
-        return FrozenDict((key, freeze_json(item)) for key, item in value.items())
-    if isinstance(value, (tuple, list)):
-        return tuple(freeze_json(item) for item in value)
-    return value
-
-
 def seconds(value: str) -> float:
     """Parse a timezone-aware ISO 8601 timestamp to POSIX seconds."""
     try:

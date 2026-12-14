@@ -207,7 +207,7 @@ class DistributionPlannerTests(unittest.TestCase):
         )
 
     def test_incomplete_search_returns_no_partial_winner(self):
-        with patch("compache.optimizer.distribution.MAX_SEARCH_STATES", 1):
+        with patch("compache.optimizer.planner.MAX_SEARCH_STATES", 1):
             result = plan_distribution(
                 cohort([(10, 0, 0)]),
                 SPEC,

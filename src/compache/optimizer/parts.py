@@ -147,6 +147,28 @@ class Request:
             raise ContractError("invalid source kind or current answer in request")
 
 
+@dataclass(frozen=True)
+class RecipeView:
+    """One request as rendered under a recipe.
+
+    `parts` are in order, with a notice in place of each archived part, and
+    `wire`, `part_tokens` and `part_wire_bytes` measure them one by one.
+    """
+
+    thread_id: str
+    run_id: str
+    model: str
+    parts: tuple[Source, ...]
+    full_part_ids: frozenset[str]
+    archived_ids: frozenset[str]
+    wire: tuple[str, ...]
+    part_tokens: tuple[int, ...]
+    overhead_tokens: int
+    tokens: int
+    wire_bytes: int
+    part_wire_bytes: tuple[int, ...] = ()
+
+
 def handle(thread_id: str, source: Source) -> str:
     """A part's reopen handle: "ctx:" and 24 hex digits, bound to its thread and content."""
     return "ctx:" + digest([thread_id, source.part_id, source.fingerprint])[:24]

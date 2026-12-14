@@ -15,8 +15,8 @@ from .contracts import DEFAULT_MIN_RETENTION, ModelSpec, number
 from .edit_accounting import PartMeter
 from .parts import (
     NOTICE_BYTES,
+    RecipeView,
     Request,
-    Source,
     placeholder,
     protected_sources,
     wire_part,
@@ -239,28 +239,6 @@ def size_ladder(threads, spec, quantiles=(0.25, 0.5, 0.75)):
     picked = {sizes[int(q * (len(sizes) - 1))] for q in quantiles}
     # A size no part exceeds would keep everything, which is not a cut.
     return (0, *sorted(n for n in picked if 0 < n < sizes[-1]))
-
-
-@dataclass(frozen=True)
-class RecipeView:
-    """One request as rendered under a recipe.
-
-    `parts` are in order, with a notice in place of each archived part, and
-    `wire`, `part_tokens` and `part_wire_bytes` measure them one by one.
-    """
-
-    thread_id: str
-    run_id: str
-    model: str
-    parts: tuple[Source, ...]
-    full_part_ids: frozenset[str]
-    archived_ids: frozenset[str]
-    wire: tuple[str, ...]
-    part_tokens: tuple[int, ...]
-    overhead_tokens: int
-    tokens: int
-    wire_bytes: int
-    part_wire_bytes: tuple[int, ...] = ()
 
 
 def _checkpoint(request, recipe, archived, pins, spec):

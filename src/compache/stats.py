@@ -18,7 +18,7 @@ from . import record
 from .errors import ContractError
 from .models import cache_lifetimes, model_spec, pricing
 from .optimizer.contracts import ModelSpec
-from .optimizer.distribution import _charge
+from .optimizer.pricing import _charge
 
 __all__ = ["line", "lines", "savings"]
 

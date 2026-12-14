@@ -26,8 +26,14 @@ from typing import Any, Iterable, Iterator
 
 from . import _tls
 from .errors import ContractError
-from .langfuse import threads_from_observations
-from .otel import _attributes, _buckets, _fields, _time, _with_system
+from ._observations import (
+    _attributes,
+    _buckets,
+    _fields,
+    _time,
+    _with_system,
+    threads_from_observations,
+)
 from .threads import canonical_usage
 
 __all__ = ["fetch", "pull", "rows_from_traces", "threads_from_traces"]

@@ -620,7 +620,7 @@ class SessionTests(unittest.TestCase):
 
     def test_conversations_that_open_at_the_same_moment_all_get_the_policy(self):
         policy = compache.Policy(fitted().artifact)
-        made = compache.api.CacheBreakChecker
+        made = compache.policy.CacheBreakChecker
 
         def slow(*args, **kwargs):
             # Long enough for every other thread to arrive while the policy is being set up.
@@ -638,7 +638,7 @@ class SessionTests(unittest.TestCase):
             except Exception as error:
                 failures.append(error)
 
-        with mock.patch("compache.api.CacheBreakChecker", slow):
+        with mock.patch("compache.policy.CacheBreakChecker", slow):
             workers = [threading.Thread(target=open_one, args=(i,)) for i in range(8)]
             for worker in workers:
                 worker.start()

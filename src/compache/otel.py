@@ -20,65 +20,27 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
+from ._observations import (
+    _CHAT as _CHAT,
+    _buckets as _buckets,
+    _flat_message as _flat_message,
+    _first as _first,
+    _genai as _genai,
+    _listed as _listed,
+    _loads as _loads,
+    _openinference as _openinference,
+    _part as _part,
+    _spoken as _spoken,
+    _value as _value,
+    _with_system as _with_system,
+)
+from ._observations import _attributes, _fields, _time, threads_from_observations
 from .errors import ContractError
-from .langfuse import _loads, threads_from_observations
 
 __all__ = ["pull", "rows_from_spans", "threads_from_spans"]
 
-_CHAT = {"chat", "text_completion", "generate_content"}
-
 
 # -- OTLP JSON -------------------------------------------------------------
-
-
-def _value(value: Any) -> Any:
-    """A plain value from an OTLP AnyValue, spelled in camelCase or snake_case."""
-    if not isinstance(value, dict):
-        return value
-    for key, inner in value.items():
-        kind = key.replace("_", "").lower()
-        if kind == "intvalue":
-            # A 64-bit integer is a decimal string in JSON.
-            try:
-                return int(inner)
-            except (TypeError, ValueError):
-                return inner
-        if kind == "arrayvalue":
-            return [_value(v) for v in (inner or {}).get("values") or ()]
-        if kind == "kvlistvalue":
-            return {
-                pair.get("key"): _value(pair.get("value"))
-                for pair in (inner or {}).get("values") or ()
-            }
-        if kind in ("stringvalue", "boolvalue", "doublevalue", "bytesvalue"):
-            return inner
-    return None
-
-
-def _attributes(attributes: Any) -> dict:
-    """Attributes by key, from OTLP's list of keys and typed values."""
-    if isinstance(attributes, dict):
-        return attributes
-    return {
-        pair.get("key"): _value(pair.get("value"))
-        for pair in attributes or ()
-        if isinstance(pair, dict)
-    }
-
-
-def _time(nanoseconds: Any) -> str | None:
-    """An ISO time from nanoseconds since the epoch, which OTLP JSON writes as text.
-
-    Always with six decimals, so that the order of the texts is that of the times.
-    """
-    try:
-        nanoseconds = int(nanoseconds)
-    except (TypeError, ValueError):
-        return None
-    if nanoseconds <= 0:
-        return None
-    moment = datetime.fromtimestamp(nanoseconds // 10**9, timezone.utc)
-    return f"{moment:%Y-%m-%dT%H:%M:%S}.{nanoseconds % 10**9 // 1000:06d}Z"
 
 
 def _spans(source: Any) -> Iterator[dict]:
@@ -95,210 +57,6 @@ def _spans(source: Any) -> Iterator[dict]:
     elif isinstance(source, Iterable) and not isinstance(source, (str, bytes)):
         for item in source:
             yield from _spans(item)
-
-
-# -- conventions -----------------------------------------------------------
-
-
-def _first(attributes: dict, *keys: str) -> Any:
-    return next((attributes[k] for k in keys if attributes.get(k) is not None), None)
-
-
-def _with_system(system: Any, sent: Any) -> Any:
-    """Messages with a system prompt that was recorded apart from them in front."""
-    if not system:
-        return sent
-    if isinstance(sent, str):
-        sent = [{"role": "user", "content": sent}]
-    elif not isinstance(sent, list):
-        sent = [sent] if sent else []
-    return [{"role": "system", "content": system}, *sent]
-
-
-def _buckets(given: Any, output: Any, read: Any = None, written: Any = None):
-    """Langfuse's usage details, from an input count that includes cached tokens.
-
-    A cache counter is kept only where one was recorded, so that a call without
-    one does not read as a call that found nothing cached. Some instrumentations
-    leave a zero out: a write counter alone still shows that nothing was read.
-    """
-
-    def count(value):
-        return value if type(value) is int and value >= 0 else None
-
-    given, output, read, written = map(count, (given, output, read, written))
-    if given is None and output is None:
-        return None
-    given, cached = given or 0, (read or 0) + (written or 0)
-    # An input smaller than its cached part was counted without it, as Anthropic does.
-    details = {
-        "input": given - cached if cached <= given else given,
-        "output": output or 0,
-    }
-    if read is not None or written is not None:
-        details["input_cached_tokens"] = read or 0
-    if written is not None:
-        details["input_cache_creation"] = written
-    return details
-
-
-def _part(part: Any) -> Any:
-    """A part of a GenAI message, with a tool's answer where the schema has it.
-
-    The schema names the answer `response`. An older example names it `result`.
-    """
-    if isinstance(part, dict) and "result" in part:
-        return {"response": part["result"], **part}
-    return part
-
-
-def _spoken(messages: Any) -> Any:
-    """GenAI messages, given as JSON text or as a value."""
-    messages = _loads(messages)
-    if not isinstance(messages, list):
-        return messages
-    return [
-        {**message, "parts": [_part(part) for part in message["parts"]]}
-        if isinstance(message, dict) and isinstance(message.get("parts"), list)
-        else message
-        for message in messages
-    ]
-
-
-def _genai(attributes: dict) -> dict:
-    """The type of row and what it holds, from a span in the GenAI conventions (`gen_ai.*`)."""
-
-    def count(*names: str) -> Any:
-        return _first(attributes, *("gen_ai.usage." + name for name in names))
-
-    operation = attributes.get("gen_ai.operation.name")
-    sent = _spoken(attributes.get("gen_ai.input.messages"))
-    said = _spoken(attributes.get("gen_ai.output.messages"))
-    # Before the conventions named the operation, a span with a model was a call.
-    if operation in _CHAT or (
-        operation is None and "gen_ai.request.model" in attributes
-    ):
-        sent = _with_system(_loads(attributes.get("gen_ai.system_instructions")), sent)
-        tools = _loads(attributes.get("gen_ai.tool.definitions"))
-        model = _first(attributes, "gen_ai.response.model", "gen_ai.request.model")
-        return {
-            "type": "GENERATION",
-            "input": {"tools": tools, "messages": sent} if tools else sent,
-            "output": said,
-            "model": model,
-            # Each counter under its name of today, then the one it had before.
-            "usageDetails": _buckets(
-                count("input_tokens", "prompt_tokens"),
-                count("output_tokens", "completion_tokens"),
-                count("cache_read.input_tokens"),
-                count("cache_write.input_tokens", "cache_creation.input_tokens"),
-            ),
-        }
-    if operation == "execute_tool":
-        return {
-            "type": "TOOL",
-            "input": attributes.get("gen_ai.tool.call.arguments"),
-            "output": attributes.get("gen_ai.tool.call.result"),
-        }
-    if operation == "retrieval":
-        return {
-            "type": "RETRIEVER",
-            "input": attributes.get("gen_ai.retrieval.query.text"),
-            "output": attributes.get("gen_ai.retrieval.documents"),
-        }
-    return {"type": "SPAN", "input": sent, "output": said}
-
-
-def _listed(attributes: dict, prefix: str) -> list[dict]:
-    """The items of a list that OpenInference spreads over numbered keys."""
-    items: dict[int, dict] = {}
-    for key, value in attributes.items():
-        if isinstance(key, str) and key.startswith(prefix):
-            number, _, rest = key[len(prefix) :].partition(".")
-            if number.isdigit():
-                items.setdefault(int(number), {})[rest] = value
-    return [items[number] for number in sorted(items)]
-
-
-def _flat_message(item: dict) -> dict:
-    """An OpenAI chat message from the keys of one OpenInference message."""
-    message = {"role": item.get("message.role"), "content": item.get("message.content")}
-    parts = _listed(item, "message.contents.")
-    if parts and not message["content"]:
-        message["content"] = [
-            {
-                "type": p.get("message_content.type"),
-                "text": p.get("message_content.text"),
-            }
-            for p in parts
-        ]
-    calls = _listed(item, "message.tool_calls.")
-    if calls:
-        message["tool_calls"] = [
-            {
-                "id": call.get("tool_call.id"),
-                "type": "function",
-                "function": {
-                    "name": call.get("tool_call.function.name"),
-                    "arguments": call.get("tool_call.function.arguments"),
-                },
-            }
-            for call in calls
-        ]
-    if item.get("message.tool_call_id"):
-        message["tool_call_id"] = item["message.tool_call_id"]
-    return message
-
-
-def _openinference(attributes: dict) -> dict:
-    """The type of row and what it holds, from a span in OpenInference (`llm.*`, `retrieval.*`)."""
-    kind = attributes.get("openinference.span.kind")
-    sent, said = attributes.get("input.value"), attributes.get("output.value")
-    if kind == "LLM":
-        asked = _listed(attributes, "llm.input_messages.")
-        answered = _listed(attributes, "llm.output_messages.")
-        tools = [
-            tool
-            for item in _listed(attributes, "llm.tools.")
-            if (tool := _loads(item.get("tool.json_schema")))
-        ]
-        if asked:
-            sent = [_flat_message(item) for item in asked]
-        return {
-            "type": "GENERATION",
-            "input": {"tools": tools, "messages": sent} if tools else sent,
-            "output": [_flat_message(item) for item in answered] if answered else said,
-            "model": _first(
-                attributes,
-                "llm.model_name",
-                "llm.response.model_name",
-                "llm.request.model_name",
-            ),
-            "usageDetails": _buckets(
-                attributes.get("llm.token_count.prompt"),
-                attributes.get("llm.token_count.completion"),
-                attributes.get("llm.token_count.prompt_details.cache_read"),
-                attributes.get("llm.token_count.prompt_details.cache_write"),
-            ),
-        }
-    if kind == "RETRIEVER":
-        found = [
-            {"id": item.get("document.id"), "content": item.get("document.content")}
-            for item in _listed(attributes, "retrieval.documents.")
-        ]
-        return {"type": "RETRIEVER", "input": sent, "output": found or said}
-    return {"type": "TOOL" if kind == "TOOL" else "SPAN", "input": sent, "output": said}
-
-
-def _fields(attributes: dict) -> dict:
-    """What a span's attributes say it was: the type of row and what it holds."""
-    if "openinference.span.kind" in attributes:
-        fields = _openinference(attributes)
-    else:
-        fields = _genai(attributes)
-    session = _first(attributes, "gen_ai.conversation.id", "session.id")
-    fields["sessionId"] = None if session is None else str(session)
-    return fields
 
 
 # -- rows and threads ------------------------------------------------------

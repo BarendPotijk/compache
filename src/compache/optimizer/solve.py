@@ -6,7 +6,7 @@ from compache.errors import ContractError
 from compache.labels import label_index
 
 from .contracts import DEFAULT_MIN_RETENTION, digest, number, seconds
-from .distribution import fit_distribution, measure_cache_reads, validate_calls_per_run
+from .demand import fit_distribution, measure_cache_reads, validate_calls_per_run
 from .replay import _run_arm
 from .retention import evidence_windows, fit_recipes, recipe_grid, size_ladder
 from .session import WorkloadPolicy
@@ -170,11 +170,7 @@ def solve_workload(
     )
     cuts = _frontier(rows, max_cuts)
 
-    cutoff = (
-        seconds(observation_end)
-        if isinstance(observation_end, str)
-        else observation_end
-    )
+    cutoff = seconds(observation_end)
     replay = {
         "observation_end": cutoff,
         "system": system_prompt,
