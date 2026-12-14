@@ -49,6 +49,9 @@ class _Held:
 def _sheets(*names) -> tuple[ModelSpec, dict, dict | None]:
     """A model's prices under its default lifetime and under each other one, and what a token costs."""
     for name in filter(None, names):
+        if not isinstance(name, str) or name.endswith(".json"):
+            # A name a request gave is no file to read.
+            continue
         try:
             spec = model_spec(name)
         except ContractError:

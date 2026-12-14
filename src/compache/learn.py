@@ -83,6 +83,16 @@ def _asked(row: dict):
     return row.get("requested") or row.get("model")
 
 
+def _sheet(name: str) -> ModelSpec | None:
+    """A model's spec by its name, where there is a price sheet. A name a request gave is no file to read."""
+    if not name or name.endswith(".json"):
+        return None
+    try:
+        return model_spec(name)
+    except ContractError:
+        return None
+
+
 # How many times to retry a file that cannot be opened, as on Windows while another process replaces it.
 _AGAIN = 100 if os.name == "nt" else 0
 
@@ -168,19 +178,13 @@ class Learner:
         name = str(model or "").strip()
         if not name:
             return None
-        spec = None
-        for known in (name, str(answered or "").strip()):
-            try:
-                spec = spec or model_spec(known)
-            except ContractError:
-                pass
+        asked = _sheet(name)
+        spec = asked or _sheet(str(answered or "").strip())
         if spec is None:
             # One without a price sheet: what most providers charge, and no pings at a guess.
             spec = replace(_OTHER, model_id=name)
-        try:
-            name = model_spec(name).model_id
-        except ContractError:
-            pass
+        if asked is not None:
+            name = asked.model_id
         plain = re.sub(r"[^A-Za-z0-9._-]+", "_", name)
         return f"{plain}.{'agent' if tools else 'chat'}", spec
 
@@ -360,8 +364,12 @@ class Learner:
     def _fit(self, key: str, spec: ModelSpec, rows: list, labels: list) -> None:
         agentic = key.endswith(".agent")
         calls = sum(run.get("calls") or 1 for row in rows for run in row["runs"])
-        before = self._state.get(key, {}).get("calls", 0)
-        if calls < FIRST_CALLS or calls < before * _GROWN:
+        last = self._state.get(key, {})
+        # Growth goes by what was on record at the last fit, not by what that fit used.
+        if (
+            calls < FIRST_CALLS
+            or calls < last.get("recorded", last.get("calls", 0)) * _GROWN
+        ):
             return
         kept, held = [], 0
         for row in sorted(rows, key=lambda r: -seconds_of(r)):
@@ -390,14 +398,16 @@ class Learner:
         summary = policy.summary
         entry = {
             "at": round(self.clock(), 3),
-            "calls": calls,
-            "threads": len(rows),
+            # What the fit used: the newest that load, up to `_MOST_CALLS`.
+            "calls": held,
+            "threads": len(kept),
+            "recorded": calls,
             "saving": summary["saving"],
         }
         with self._lock:
             self._keep({key: entry})
             self._policies[key] = policy
-        logger.info("compache: fitted %s on %d calls", key, calls)
+        logger.info("compache: fitted %s on %d calls", key, held)
 
 
 def seconds_of(row: dict) -> float:

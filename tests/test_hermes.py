@@ -451,10 +451,6 @@ class HermesTests(unittest.TestCase):
                 self.assertIs(clone.live, engine.live)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class HermesAgentPolicyTests(unittest.TestCase):
     def test_an_agent_policy_offers_the_tool_in_an_agent_s_words(self):
         stand_in()
@@ -470,3 +466,7 @@ class HermesAgentPolicyTests(unittest.TestCase):
             chat[0]["description"], _REOPEN_TOOL["function"]["description"]
         )
         self.assertEqual(agentic[0]["name"], "reopen")
+
+
+if __name__ == "__main__":
+    unittest.main()

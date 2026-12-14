@@ -1133,6 +1133,19 @@ class DoctorTests(Wrapped):
         self.assertFalse(any(f["level"] == "problem" for f in found))
         self.assertTrue(any("1 lines cannot be read" in f["text"] for f in found))
 
+    def test_a_proxy_that_cannot_be_made_is_a_problem_and_the_doctor_returns(self):
+        found = []
+        with mock.patch.object(doctor, "serve", side_effect=OSError("no port")):
+            # Run apart, so that a doctor that hangs fails here instead.
+            done = threading.Thread(
+                target=lambda: found.extend(doctor.checked(port=1)), daemon=True
+            )
+            done.start()
+            done.join(20)
+        self.assertFalse(done.is_alive(), "the doctor returned")
+        problems = [f["text"] for f in found if f["level"] == "problem"]
+        self.assertEqual(problems, ["a request through a local proxy failed: no port"])
+
 
 class ProxyTests(unittest.TestCase):
     def setUp(self):
@@ -1313,10 +1326,6 @@ class ProxyTests(unittest.TestCase):
         caught.exception.close()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class QuietTests(unittest.TestCase):
     """While an agent has the terminal, compache's messages go to a file, and are counted after."""
 
@@ -1342,3 +1351,7 @@ class QuietTests(unittest.TestCase):
             found = logging.getLogger("compache")
             self.assertTrue(found.propagate)
             self.assertNotIn(handler, found.handlers)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -274,7 +274,10 @@ def _moment(value) -> float:
         return value.timestamp()
     if isinstance(value, (int, float)):
         return float(value)
-    found = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    try:
+        found = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ContractError(f"{value!r}: expected an ISO timestamp") from exc
     return (found if found.tzinfo else found.replace(tzinfo=timezone.utc)).timestamp()
 
 

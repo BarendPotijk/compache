@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
 import tempfile
 import unittest
+from pathlib import Path
 
 import compache
 from compache import stats
@@ -202,6 +205,14 @@ class SavingTests(unittest.TestCase):
         self.assertEqual(found["spent"], 0)
         self.assertEqual(found["unpriced"]["my-model"]["calls"], 1)
         self.assertIn("no price sheet", "\n".join(stats.lines(found)))
+
+    def test_a_model_name_that_ends_in_json_is_never_read_as_a_file(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+            spec = {"model_id": "read-from-disk", "write_multiplier": 3.0}
+            Path("agent.json").write_text(json.dumps(spec))
+            found = stats.savings([row("a", 0, 10_000, 0, 10_000, model="agent.json")])
+        # Priced as any model without a price sheet: writes at the input price.
+        self.assertEqual(found["unpriced"]["agent.json"]["spent"], 10_000 + 100 * 4)
 
     def test_an_empty_record_says_so(self):
         with tempfile.TemporaryDirectory() as folder:

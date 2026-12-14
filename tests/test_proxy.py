@@ -410,10 +410,6 @@ class ProxyTests(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class KeptConnectionTests(unittest.TestCase):
     """The proxy keeps its connections to a provider open between calls, as an SDK does."""
 
@@ -469,3 +465,7 @@ class KeptConnectionTests(unittest.TestCase):
             ask()
             self.assertEqual(len(opened), 2)
         self.assertEqual(len(model.bodies), 5)
+
+
+if __name__ == "__main__":
+    unittest.main()

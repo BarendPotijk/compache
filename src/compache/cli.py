@@ -103,7 +103,7 @@ def _parser() -> argparse.ArgumentParser:
 
     sub = command(
         "profile",
-        "Measure the workload and open the cost calculator with it",
+        "Measure the workload and print a link that opens the cost calculator with it",
         model=True,
     )
     sub.add_argument(
@@ -141,7 +141,7 @@ def _parser() -> argparse.ArgumentParser:
         "where it keeps its sessions, if not where it does by default",
     )
     sub.add_argument("-o", "--output", type=Path, default=Path("threads.jsonl.gz"))
-    sub.add_argument("--days", type=float, default=30, help="How far back to read")
+    sub.add_argument("--days", type=float, default=_DAYS, help="How far back to read")
     sub.add_argument("--since", help="Read from this time instead")
     sub.add_argument("--until", help="Read up to this time")
     sub.add_argument("--environment", help="Only this Langfuse environment")
@@ -203,7 +203,7 @@ def _parser() -> argparse.ArgumentParser:
         "--sample",
         type=float,
         default=0.0,
-        help="Share of turns whose reply is asked what it needed. Needs --record",
+        help="Share of turns whose reply is asked what it needed. Needs --record or --learn",
     )
     sub.add_argument(
         "--notes",
@@ -250,7 +250,10 @@ def _parser() -> argparse.ArgumentParser:
         "--watch", action="store_true", help="Only record, and change nothing"
     )
     sub.add_argument(
-        "--folder", type=Path, help="Where to record and learn. Left out, ~/.compache"
+        "--folder",
+        type=Path,
+        help="Where to record and learn. Left out, the agent's folder in ~/.compache "
+        "or COMPACHE_HOME",
     )
     sub.add_argument("--port", type=int, help="The proxy's port. Left out, a free one")
     sub.add_argument("--upstream", help="One base URL to forward everything to")
@@ -575,6 +578,8 @@ def _profile(args):
 
 def _check(args):
     threads = load_threads(args.threads)
+    if not threads:
+        raise ContractError("no threads: expected at least one conversation")
     if args.labels:
         labels = list(read_jsonl(args.labels))
     else:
@@ -617,8 +622,11 @@ def _packets(args):
 def _exported(path: Path) -> list:
     """Langfuse observations or MLflow traces from a JSON list, an API response or JSONL file."""
     opener = gzip.open if path.name.endswith(".gz") else open
-    with opener(path, "rt", encoding="utf-8") as stream:
-        text = stream.read()
+    try:
+        with opener(path, "rt", encoding="utf-8") as stream:
+            text = stream.read()
+    except UnicodeDecodeError as exc:
+        raise ContractError(f"{path}: expected UTF-8 text") from exc
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
@@ -671,8 +679,47 @@ _LEFT_OUT = (
 )
 
 
+# How many days back `pull` reads unless --days or --since says.
+_DAYS = 30
+# The options of `pull` each way of reading uses, besides -o, --until and --json.
+_USED = {
+    "langfuse": {"--days", "--since", "--environment", "--tag", "--filter"},
+    "mlflow": {"--days", "--since", "--filter", "--tracking-uri", "--experiment"},
+    "file": set(),
+    **{agent: {"--days", "--since"} for agent in TRANSCRIPTS},
+}
+# The options that keep one app's traces of several, where a source reads its API.
+_NARROWED_BY = {
+    "langfuse": "--tag or --environment",
+    "mlflow": "--experiment or --filter",
+}
+
+
+def _unused(args, from_file: bool) -> list[str]:
+    """The options given to `pull` that its source, read this way, takes no notice of."""
+    given = {
+        "--days": args.days != _DAYS,
+        "--since": args.since is not None,
+        "--environment": args.environment is not None,
+        "--tag": bool(args.tag),
+        "--filter": args.filter is not None,
+        "--tracking-uri": args.tracking_uri is not None,
+        "--experiment": bool(args.experiment),
+    }
+    used = _USED["file" if from_file or args.source == "otel" else args.source]
+    return [flag for flag, set_ in given.items() if set_ and flag not in used]
+
+
 def _pull(args):
     export = args.rows or args.export
+    from_file = export is not None and args.source not in TRANSCRIPTS
+    unused = _unused(args, from_file)
+    if unused:
+        way = " from a file" if from_file else ""
+        print(
+            f"note: not used by pull {args.source}{way}: {', '.join(unused)}",
+            file=sys.stderr,
+        )
     window = dict(since=args.since, until=args.until, days=args.days)
     if args.source in TRANSCRIPTS:
         threads, report = pull_sessions(args.source, export, **window)
@@ -738,10 +785,11 @@ def _pull(args):
             + "."
         )
     if len(report["models"]) > 1:
-        lines.append(
-            "A fit prices every thread as one model: the most common, unless --model names another. "
-            "To fit one app of several, narrow the read with --tag or --environment."
-        )
+        hint = "A fit prices every thread as one model: the most common, unless --model names another."
+        narrowed = None if from_file else _NARROWED_BY.get(args.source)
+        if narrowed:
+            hint += f" To fit one app of several, narrow the read with {narrowed}."
+        lines.append(hint)
     lines += ["", f"Next: compache fit {args.output}"]
     return {"output": str(args.output), **report}, "\n".join(lines)
 
@@ -833,6 +881,12 @@ def _learn(args):
         lines.append(
             f"Added {report['added']:,} of {report['sessions']:,} sessions, "
             f"{report['model_calls']:,} model calls, as sizes and times."
+        )
+    elif not folder.is_dir():
+        # Only --from starts a record. Learner would make the folder.
+        raise ContractError(
+            f"no record at {folder}: run the agent with `compache wrap` first, "
+            "or add the sessions it keeps with --from"
         )
     learner = Learner(folder)
     before = dict(learner._state)

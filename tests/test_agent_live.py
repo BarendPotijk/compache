@@ -7,6 +7,7 @@ other test modules.
 from __future__ import annotations
 
 import json
+import logging
 import tempfile
 import threading
 import unittest
@@ -1868,6 +1869,37 @@ class ToolPingTests(unittest.TestCase):
                 app.call()
                 self.assertIsNotNone(live.next_ping_at(), "planned anew")
 
+    def test_pings_resume_with_the_next_call_after_one_that_went_out_as_written(self):
+        written = []
+
+        def fetching(request, seen):
+            # The model fetches back until it is asked as the application wrote it, once.
+            noted = any(NOTICE.search(t) for t in request["texts"])
+            if seen >= 4 and not noted:
+                written.append(seen)
+            if seen >= 4 and noted and not written:
+                return {"tool": (REOPEN, {"reference": "result number one please"})}
+
+        clock = Clock()
+        model = FakeModel(worker(8, fetching), clock=lambda: clock.at)
+        live = compache.Live(policy(rounds=1, tool_pings=2), clock=clock)
+        app = Agent(live, Chat(), model)
+        app.shape.ask("Read")
+        pinged = []
+        with self.assertNoLogs("compache", logging.WARNING):
+            for _ in range(7):
+                _, calls = app.call()
+                due = live.next_ping_at()
+                if due is not None:
+                    clock.at = due
+                pinged.append(None if due is None else live.tick())
+                clock.at += 5
+                app.made += 1
+                app.shape.answer([(c, result(app.made)) for c, _ in calls])
+        self.assertEqual(live.stats["fell_back"], 1)
+        # Nothing it wrote is known to be cached: no ping in that wait, and pings again after.
+        self.assertEqual(pinged, [1, 1, 1, 1, None, 1, 1])
+
     @staticmethod
     def away(live, clock, model, seconds) -> int:
         """Let time pass while a tool runs or nobody is there. Returns the pings that went out."""
@@ -2307,10 +2339,6 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(ours, theirs)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ThreadTests(unittest.TestCase):
     """Anthropic's message threads keep the conversation at the provider: a request is passed on as it is."""
 
@@ -2572,3 +2600,7 @@ class ListedTests(unittest.TestCase):
         said, model, agent = self.run_agent(fetch_at=6)
         self.assertEqual(said, "All done.")
         self.assertGreaterEqual(agent.live.stats["reopened"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

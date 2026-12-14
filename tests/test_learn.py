@@ -122,6 +122,21 @@ class LearnerTests(unittest.TestCase):
             self.assertIsNone(live.learner.header_lifetime(Other.model, 0.0))
             self.assertIsNone(live.learner.policy(None, True))
 
+    def test_a_model_name_that_ends_in_json_is_never_read_as_a_file(self):
+        class Named(Chat):
+            model = "agent.json"
+
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+            spec = {"model_id": "read-from-disk", "context_tokens": 100_000}
+            Path(Named.model).write_text(json.dumps(spec))
+            live = compache.Live(learn="record")
+            model = FakeModel(worker(40))
+            Agent(live, Named(), model).run("Read forty files")
+            self.assertTrue(any(noticed(b["messages"]) for b in model.bodies))
+            given = live.learner.policy(Named.model, True)
+        self.assertEqual(live.stats["errors"], 0)
+        self.assertEqual(given.spec.model_id, Named.model)
+
     def test_a_model_without_a_price_sheet_is_fitted_on_too(self):
         class Other(Haiku):
             model = "maker/some-model:free"
@@ -268,7 +283,11 @@ class LearnerTests(unittest.TestCase):
             again._state = {}
             with self.assertLogs("compache.learn", "WARNING"):
                 again.refit(wait=True)
-            self.assertEqual(again.fitted_on(MODEL)["calls"], 300)
+            # What it was fitted on counts the eleven that loaded, and what is on record all twelve.
+            fitted = again.fitted_on(MODEL)
+            self.assertEqual(
+                (fitted["calls"], fitted["threads"], fitted["recorded"]), (275, 11, 300)
+            )
             self.assertIn("solve", again.policy(MODEL, True).artifact)
 
     def test_replies_may_name_the_model_otherwise(self):

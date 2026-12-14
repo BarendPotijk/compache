@@ -49,7 +49,13 @@ _SERVED = {"TRACKING_STORE", "ARCHIVE_REPO"}
 
 def _send(url: str, headers: dict, timeout: float, body: bytes | None = None):
     """One request, a POST when it has a body: the status, the headers and the reply."""
-    request = urllib.request.Request(url, data=body, headers=headers)
+    secret = {k: v for k, v in headers.items() if k.lower() == "authorization"}
+    request = urllib.request.Request(
+        url, data=body, headers={k: v for k, v in headers.items() if k not in secret}
+    )
+    for key, value in secret.items():
+        # urllib copies the other headers to wherever a redirect points, any host.
+        request.add_unredirected_header(key, value)
     try:
         with urllib.request.urlopen(
             request, timeout=timeout, context=_tls.FOUND["context"]

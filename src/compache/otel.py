@@ -362,8 +362,11 @@ def threads_from_spans(
 def _exported(path: Path) -> list:
     """The exports of a file: one JSON document, or one per line."""
     opener = gzip.open if path.name.endswith(".gz") else open
-    with opener(path, "rt", encoding="utf-8") as stream:
-        text = stream.read()
+    try:
+        with opener(path, "rt", encoding="utf-8") as stream:
+            text = stream.read()
+    except UnicodeDecodeError as exc:
+        raise ContractError(f"{path}: expected UTF-8 text") from exc
     try:
         return [json.loads(text)]
     except json.JSONDecodeError:

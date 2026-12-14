@@ -1065,7 +1065,7 @@ class Session:
     def lost(self) -> None:
         """Say that the provider has nothing of the conversation in its cache any more."""
         if self.policy.agentic:
-            self._engine.flow.at = None
+            self._engine.lost()
 
     def warm(self, at: float) -> bool:
         """Whether the provider is taken to have the conversation in its cache."""

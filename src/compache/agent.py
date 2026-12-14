@@ -1423,6 +1423,10 @@ class AgentEngine:
 
     # -- pings -------------------------------------------------------------------
 
+    def lost(self) -> None:
+        """The provider holds nothing of the conversation any more: no ping is due until a call writes it again."""
+        self.flow.at, self._due = None, ()
+
     @property
     def next_ping_at(self):
         return self._due[0] if self._due else None

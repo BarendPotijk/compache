@@ -64,16 +64,21 @@ def _way_through() -> str | None:
             self.end_headers()
             self.wfile.write(body)
 
-    servers = []
+    servers: list = []
+
+    def running(server):
+        # Started at once: `shutdown` waits forever on a server that never served.
+        servers.append(server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server
+
     try:
-        model = ThreadingHTTPServer(("127.0.0.1", 0), Model)
-        servers.append(model)
-        proxy = serve(
-            Live(), port=0, upstream=f"http://127.0.0.1:{model.server_address[1]}"
+        model = running(ThreadingHTTPServer(("127.0.0.1", 0), Model))
+        proxy = running(
+            serve(
+                Live(), port=0, upstream=f"http://127.0.0.1:{model.server_address[1]}"
+            )
         )
-        servers.append(proxy)
-        for server in servers:
-            threading.Thread(target=server.serve_forever, daemon=True).start()
         asked = {"model": "m", "messages": [{"role": "user", "content": "there?"}]}
         request = urllib.request.Request(
             f"http://127.0.0.1:{proxy.server_address[1]}/v1/chat/completions",

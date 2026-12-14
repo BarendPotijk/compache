@@ -484,10 +484,6 @@ class NoteTests(unittest.TestCase):
             self.assertEqual(live.stats["retried"], 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 CLAUDE_SEARCH = {
     "name": "search_docs",
     "description": "Search the documents.",
@@ -3013,3 +3009,7 @@ class SharedTests(unittest.TestCase):
             found = alive_chance(compiled.forecast, policy.spec, 3)
             self.assertGreaterEqual(found, low)
             self.assertLessEqual(found, high)
+
+
+if __name__ == "__main__":
+    unittest.main()

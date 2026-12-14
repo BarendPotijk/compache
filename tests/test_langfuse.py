@@ -4,7 +4,9 @@ import contextlib
 import io
 import json
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -640,6 +642,36 @@ class FetchTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {}, clear=True):
             with self.assertRaisesRegex(ContractError, "LANGFUSE_PUBLIC_KEY"):
                 list(fetch())
+
+    def test_the_keys_are_not_sent_where_a_redirect_points(self):
+        heard = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                heard.append((self.server.name, self.headers.get("Authorization")))
+                moved = self.server.name == "first"
+                body = b"" if moved else b'{"data": [], "meta": {}}'
+                self.send_response(302 if moved else 200)
+                if moved:
+                    self.send_header("Location", elsewhere + self.path)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        origins = {}
+        for name in ("first", "elsewhere"):
+            server = HTTPServer(("127.0.0.1", 0), Handler)
+            server.name = name
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            origins[name] = f"http://127.0.0.1:{server.server_port}"
+        elsewhere = origins["elsewhere"]
+        list(fetch(public_key="pk", secret_key="sk", base_url=origins["first"]))
+        self.assertEqual(heard, [("first", "Basic cGs6c2s="), ("elsewhere", None)])
 
 
 class PullTests(unittest.TestCase):

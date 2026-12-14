@@ -773,10 +773,6 @@ class LangChainTests(SdkCase):
                 self.assertNotIn("refs", json.dumps([m.content for m in state]))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 @unittest.skipUnless(
     has("anthropic", "botocore"), "needs the Anthropic SDK and botocore"
 )
@@ -944,3 +940,7 @@ class ForkTests(unittest.TestCase):
         self.assertIsNot(live.pinger, before)
         self.assertTrue(live.pinger._thread.is_alive())
         self.assertIsNot(module._workers, workers)
+
+
+if __name__ == "__main__":
+    unittest.main()

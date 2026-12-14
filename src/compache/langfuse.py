@@ -56,7 +56,13 @@ _RESENT_SHARE = 0.8
 
 def _get(url: str, headers: dict, timeout: float):
     """One GET: the status, the headers and the body, of an HTTP error too."""
-    request = urllib.request.Request(url, headers=headers)
+    secret = {k: v for k, v in headers.items() if k.lower() == "authorization"}
+    request = urllib.request.Request(
+        url, headers={k: v for k, v in headers.items() if k not in secret}
+    )
+    for key, value in secret.items():
+        # urllib copies the other headers to wherever a redirect points, any host.
+        request.add_unredirected_header(key, value)
     try:
         with urllib.request.urlopen(
             request, timeout=timeout, context=_tls.FOUND["context"]

@@ -274,10 +274,6 @@ class MiddlewareTests(unittest.TestCase):
         self.assertFalse(any("ctx:" in text for text in seen[-1]))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 CLAUDE = HERE and importlib.util.find_spec("langchain_anthropic") is not None
 
 
@@ -505,3 +501,7 @@ class ClaudeMarkTests(unittest.TestCase):
     def test_without_a_policy_nothing_is_marked(self):
         for body in self.run_agent(compache.Live()):
             self.assertEqual(self.marks(body), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
