@@ -25,6 +25,7 @@ ANCHOR = re.compile(r'(<a [^>]*?href=")(?!https?://|mailto:)([^"]+)')
 
 
 def absolute(text: str, ref: str) -> str:
+    """`text` with every link and image into the repository spelled out at `ref`."""
     raw = f"https://raw.githubusercontent.com/{REPOSITORY}/{ref}/"
 
     def page(target):

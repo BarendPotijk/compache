@@ -27,6 +27,8 @@ function content(value) {
   }
   return [texts.filter(Boolean).join('\n\n'), results.filter(Boolean)];
 }
+// Messages as turns. A user message after an answer opens a turn. Retrieved text and tool results join the turn they
+// arrive in, or the first turn when they come before any question. A turn that was never answered is dropped.
 function turnsOf(messages) {
   const runs = []; let current = null, waiting = [];
   const close = () => { if (current?.answers.length) runs.push({start: current.start, end: current.end ?? current.start, input: current.questions.join('\n\n'), retrieved: current.retrieved, output: current.answers.join('\n\n'), calls: current.calls}); current = null; };

@@ -13,6 +13,10 @@ ANSWER = "An observed final answer."
 def thread(
     tid="t", company="a", n=3, gap=600, body_size=1000, question=QUESTION, answer=ANSWER
 ):
+    """A thread of `n` runs `gap` seconds apart, each retrieving a new document of `body_size` words.
+
+    Every request holds the whole history before it.
+    """
     origin = datetime(2026, 1, 1, tzinfo=timezone.utc)
     runs = []
     history = []
@@ -56,6 +60,7 @@ def thread(
 
 
 def labels_for(t, need_old=False):
+    """Labels for `thread()`: each run needs its own document, or with `need_old` the first run's."""
     rows = []
     for r in t.runs:
         p = build_packet(t, r.run_id)
@@ -104,4 +109,5 @@ def labels_for(t, need_old=False):
     return rows
 
 
+# A time after every run of `thread()`: where the observed data ends.
 END = "2026-01-10T00:00:00+00:00"

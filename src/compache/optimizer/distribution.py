@@ -1,10 +1,13 @@
-"""Finite-horizon expected thread cost with a trace-fitted demand distribution.
+"""Fit how users return to a thread, and plan each request's view and pings on it.
 
-The demand model exposes only the arrival gap and payload at request time. A
-response, its duration and future returns are revealed after the view decision.
-All candidate actions use the same finite quadrature. The continuation can
-postpone one approved rewrite of the current history; new content is appended.
-The host constructs new eligible views and replans at each actual decision.
+The fit keeps, per turn position, the gap before the next turn (or that none came
+inside the horizon), the tokens each turn adds, and each answer's size and duration.
+The planner minimizes expected cost in fresh input token equivalents over the next
+`lookahead` turns. When it picks a view it knows the gap and the arriving tokens,
+not the answer, its duration or later returns. All candidate actions use the same
+finite quadrature. Keeping the history can postpone one approved rewrite of it to
+a later turn; new content is appended. The host constructs new eligible views and
+replans at each actual decision. The request pricing that replay shares is here too.
 """
 
 from __future__ import annotations
@@ -61,10 +64,15 @@ def _arriving(run, spec):
 
 
 def measure_cache_reads(threads, spec, next_endpoint_reuse_fraction=None):
-    """Mean realized share on metered, in-TTL returns carrying the conversation.
+    """Measure the share of a cached prefix the provider actually read back.
 
-    A thread whose usage never shows a cache read or write says nothing: the
-    application may not have switched caching on, and its zeros are not misses.
+    Each metered return inside the TTL that carries the whole history (at least
+    80% of its expected size) gives cache_read over the previous request's input,
+    rounded down to whole cache blocks and capped at one. Returns whose known
+    next_endpoint_reuse_fraction is below one are skipped. `share` is the mean, or
+    None without `observations`. A thread whose usage never shows a cache read or
+    write says nothing: the application may not have switched caching on, and its
+    zeros are not misses.
     """
     shares = []
     overlap = next_endpoint_reuse_fraction or {}
@@ -184,7 +192,11 @@ def fit_distribution(
 
 @dataclass(frozen=True, slots=True)
 class DemandRun:
-    """Numerical demand at one serial turn, from measured counts or a trace adapter."""
+    """Numerical demand at one serial turn, from measured counts or a trace adapter.
+
+    `start` and `end` are POSIX seconds. Token counts use the spec's token ruler,
+    except `output_tokens`, which is the billed output where usage reports it.
+    """
 
     start: float
     end: float
@@ -285,6 +297,8 @@ class _Row:
 
 @dataclass(frozen=True, eq=False)
 class _Demand:
+    """A validated demand profile: a row per turn position, and all rows pooled."""
+
     positions: MappingProxyType
     pooled: _Row
     horizon: float
@@ -483,7 +497,7 @@ def alive_chance(demand, spec, run_index, *, max_pings=0, ping_lead_seconds=45.0
 def request_charge(
     spec, input_tokens, shared_prefix_tokens, output_tokens, read_share=1.0
 ):
-    """Price one request in fresh-input-token equivalents, matching replay.Cache."""
+    """Price one request in fresh input token equivalents, as replay charges it."""
     number(input_tokens, "input_tokens", integer=True)
     number(shared_prefix_tokens, "shared_prefix_tokens", 0, input_tokens, integer=True)
     number(output_tokens, "output_tokens", integer=True)
@@ -518,7 +532,12 @@ def repeat_ping_charge(
     uncached_input_rate=None,
     read_share=1.0,
 ):
-    """Forecast a repeat's rounded reads and price its residual at the receipt rate."""
+    """Price a repeated ping in fresh input token equivalents.
+
+    Its modeled reads, block-rounded, cost the read rate. Its other input tokens
+    cost `uncached_input_rate`, the blended fresh and write rate measured on the
+    last ping's receipt; without that rate it is priced as `request_charge`.
+    """
     number(read_share, "read_share", 0, 1)
     number(input_tokens, "input_tokens", integer=True)
     number(reusable_tokens, "reusable_tokens", 0, input_tokens, integer=True)
@@ -623,7 +642,11 @@ def _views(candidates):
 
 
 def _quadrature(ordered, branches, seed, start=0):
-    """Sample the sorted eligible cohort, exactly for small cohorts."""
+    """Return (value, probability) pairs for ordered[start:].
+
+    The exact empirical distribution when it has at most `branches` values, else
+    one seeded draw from each of `branches` equal strata, weighted by stratum size.
+    """
     count = len(ordered) - start
     if count <= branches:
         return tuple((k, v / count) for k, v in Counter(ordered[start:]).items())
@@ -685,8 +708,9 @@ def _outcomes(demand, pos, branches, seed, sampler, start):
     )
 
 
-# Runtime exploration is bounded independently of the fitted company size.
-# Exhausting it hands control back to the incumbent; partial scores cannot win.
+# Bounds the states one planning call expands, whatever the size of the fitted
+# profile. Past it the planner returns no action (status search_budget_exhausted)
+# rather than a partial score.
 MAX_SEARCH_STATES = 25000
 
 
@@ -696,6 +720,8 @@ class _BudgetExceeded(Exception):
 
 @dataclass(frozen=True)
 class _PingContinuation:
+    """A confirmed ping's receipt, and the deadlines that can still keep the cache warm."""
+
     dispatch: float
     observed: float
     deadlines: tuple
@@ -801,6 +827,12 @@ class _PingContinuation:
 
 
 class _Search:
+    """One planning call: checked options, the frozen profile and the cost recursion.
+
+    `arrived` scores a run before it is answered and `after` once it is. Both are
+    memoized for this call only.
+    """
+
     def __init__(
         self,
         profile,
@@ -948,7 +980,13 @@ class _Search:
         return cost
 
     def _arrived(self, pos, depth, view, growth, shared, arrival):
-        """View already chosen on visible arrival; integrate hidden response and future."""
+        """Expected cost from run `pos` on, once view `view` is chosen for it.
+
+        Its input with `shared` tokens cached, its extra calls, and over the
+        sampled answers their output plus the best schedule after each. Infinite
+        when the view is not admitted, exceeds the input cap, or a sampled answer
+        overflows the context window.
+        """
         self.count_state()
         choice = self.views[view]
         size = choice.size + growth
@@ -995,7 +1033,12 @@ class _Search:
         held_cache_tokens=None,
         after_ping=None,
     ):
-        """Choose a schedule before observing the next return, including idle exits."""
+        """Expected cost after run `pos` is answered, one score per ping count.
+
+        Score n sends up to n pings, cancelled by a return. Each weighs the chance
+        the user never returns against the sampled returns, and on each return
+        takes the cheapest next view.
+        """
         self.count_state()
         size = self.views[view].size + growth
         held = size + history_out
@@ -1196,10 +1239,11 @@ def plan_distribution(
 ):
     """Choose the feasible current view with lowest expected cost over `lookahead` runs.
 
-    Supply the unmodified view first, followed by dependency-approved checkpoints.
+    Supply the unmodified view first, followed by the cuts the policy admits.
     `shared_prefix_tokens` compares each view to the previous actual request.
     `rewrite_prefix_tokens` compares each view to the unmodified current request.
-    Both must include only truly matching prompt bytes under the host token ruler.
+    Both count only tokens whose bytes match, under the host token ruler. An
+    optional `extra_cost` is in fresh input token equivalents.
     `shared_header_tokens` is the available scoped common system/default-tools
     prefix now. Later requests use the separate ambient forecast. Prefixes
     rooted at the same first token overlap, so only the larger match is priced.
@@ -1292,7 +1336,7 @@ def plan_distribution_idle(
     deferred cuts of that same prompt. Supply `held_cache_tokens` when the host
     knows the completed request's reusable prefix capacity. It caps reads on
     the next request or first ping, until a new request refreshes the cache.
-    Due times are relative to request start.
+    Due times and offsets are seconds from the request start.
     The actual idle decision integrates timer charges and maximum incremental
     return credits across the full fitted timing cohort before selecting a
     schedule. Optional fitted endpoint evidence reduces the common reusable
@@ -1304,13 +1348,15 @@ def plan_distribution_idle(
     After a confirmed ping, pass its actual dispatch offset in elapsed_seconds,
     optional receipt offset in observed_elapsed_seconds, remaining offered
     deadlines in remaining_due_after_start_seconds, and its input_tokens,
-    reusable_tokens and output_tokens together in after_ping. Scores then cover
-    future spend only, conditional on no return through receipt time. The ping
-    input includes the foreground answer. A repeat sends the same input and
-    uses the measured output count as its output forecast. Its optional
-    uncached_input_rate is the measured fresh/write cost per unread input token.
-    This rate applies to the repeat's remaining unread tokens. Each new foreground
-    run keeps its original modeled ping budget and output assumption.
+    reusable_tokens and output_tokens together in after_ping. An optional
+    foreground_reusable_tokens caps what a foreground return can read, as after
+    a ping with a private suffix. Scores then cover future spend only,
+    conditional on no return through receipt time. The ping input includes the
+    foreground answer. A repeat sends the same input and uses the measured
+    output count as its output forecast. Its optional uncached_input_rate, the
+    measured fresh/write cost per unread input token, prices the repeat's unread
+    tokens. Each new foreground run keeps its original modeled ping budget and
+    output assumption.
     """
     number(answer_tokens, "answer_tokens", integer=True)
     number(duration_seconds, "duration_seconds")

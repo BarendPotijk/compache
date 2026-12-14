@@ -237,7 +237,7 @@ def http_client(
         options.setdefault("timeout", inner.timeout)
         options.setdefault("follow_redirects", inner.follow_redirects)
     made = httpx.Client(transport=Transport(), **options)
-    # So that nothing puts compache in its path twice, and another `Live` can take over.
+    # What `compache.litellm` reads to tell a client that carries compache, and to hand it to another `Live`.
     made._compache, made._compache_inner = live, inner
     return made
 
@@ -494,7 +494,7 @@ def start_pings(live: Live) -> None:
 
 
 def _forked() -> None:
-    """In a worker forked from a process that had started them: threads do not survive a fork."""
+    """Start the worker pool and the ping threads again in a forked child: threads do not survive a fork."""
     global _workers
     _workers = ThreadPoolExecutor(
         max_workers=_MOST_WORKERS, thread_name_prefix="compache"
@@ -531,7 +531,8 @@ def wrap(
     folder to record into or to learn from, and the share of turns to ask for a note. Pass a
     `live` to share one between several clients. `pings` lets a background
     thread send the policy's keep-warm pings. The `Live` is on the returned
-    client as `client.compache`.
+    client as `client.compache`. An OpenAI or Anthropic client is copied; a
+    Google GenAI client is changed in place and returned.
     """
     if live is None:
         live = Live(policy, record=record, learn=learn, sample=sample, notes=notes)

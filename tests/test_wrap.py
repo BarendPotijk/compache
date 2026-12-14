@@ -1,7 +1,7 @@
 """compache inside the provider SDKs, run against a local stand-in for the provider.
 
 These tests need the SDKs themselves and are skipped where they are not installed:
-`pip install openai anthropic google-genai langchain langchain-openai langgraph`.
+`pip install openai anthropic boto3 google-genai aiohttp langchain langchain-openai langgraph`.
 """
 
 import asyncio
@@ -468,7 +468,8 @@ class OpenAITests(SdkCase):
         client, asked, _ = self.silent(0)
 
         async def broken_off():
-            # As a loop leaves it that keeps no generator of httpx's.
+            # Read one piece through the transport itself, so httpx leaves no generator for the
+            # loop to close.
             response = await client._transport.handle_async_request(asked)
             await response.stream.__aiter__().__anext__()
 
@@ -766,7 +767,8 @@ class LangChainTests(SdkCase):
                     self.clock.at += 3600
                 self.assertEqual(answers, [f"Answer {n}." for n in range(1, 5)])
                 self.check(answers)
-                # The graph's thread ID named the conversation: one thread, under that name's hash.
+                # `check` found one thread: the graph's thread ID named the conversation. Nor does
+                # the graph's own state hold a note.
                 state = agent.get_state(config).values["messages"]
                 self.assertNotIn("refs", json.dumps([m.content for m in state]))
 

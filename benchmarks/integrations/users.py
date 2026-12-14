@@ -113,6 +113,7 @@ def docchat(build: Path, domain: str, name: str, tiers=("short", "medium")) -> d
 
 
 def _lognormal(rng, middle, p95):
+    """A draw from the lognormal with this median and 95th percentile."""
     sigma = math.log(p95 / middle) / 1.6448536269514722 if p95 > middle else 0.0
     return middle * math.exp(sigma * rng.gauss(0, 1))
 

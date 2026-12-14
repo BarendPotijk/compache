@@ -1,4 +1,8 @@
-"""Trace-fitted, expected-cost RAG planning and a serial host integration."""
+"""Fit a workload policy, and apply it to one thread's requests in order.
+
+`WorkloadSession` picks each request's view, plans the ping timers after its
+answer, and checks each ping's receipt.
+"""
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -51,13 +55,13 @@ def fit_workload(
     tokenize=None,
     count_tokens=None,
 ):
-    """Fit external demand and assess checkpoint recipes on training threads only.
+    """Fit return times and assess cut recipes by retention on the training threads.
 
     Without `recipes` the candidates are `recipe_grid` up to the longest training
     thread, over the kinds and sizes of part those threads contain, and the
     cheapest passing one is admitted. A supplied list is admitted in its own order.
-    `select` overrides either default. `tradeoff_floor` lets a recipe between it
-    and `retention_floor` compete once its lost requirements are priced.
+    `select` overrides either default. `fit_recipes` explains `select` and
+    `tradeoff_floor`. `solve_workload` chooses by replayed cost instead.
     """
     threads, labels = list(threads), list(labels)
     if recipes is None:
@@ -118,7 +122,11 @@ def fit_workload(
 
 
 class WorkloadPolicy:
-    """Validate and compile the same fitted profile once for multiple threads."""
+    """Validate and compile the same fitted profile once for multiple threads.
+
+    `ping_lead_seconds` is how long before the cache would expire a ping goes out.
+    `reserve_tokens` stay free of input in the context window.
+    """
 
     def __init__(
         self,
@@ -180,6 +188,8 @@ class WorkloadPolicy:
 
 @dataclass(frozen=True)
 class PlannedRun:
+    """What `prepare` chose for one request. Pass it to `extend` and `complete`."""
+
     request: Request
     started_at: float
     view: RecipeView
@@ -260,6 +270,11 @@ class WorkloadSession:
     prepare() cancels old timers; complete() commits only a successful request.
     Failed sends can be retried by preparing the same run again. The host owns
     the actual provider request, the thread's canonical archive and timers.
+
+    `tokenize`, `count_tokens`, `component_order`, `tokenizer_id` and
+    `share_headers` go to `SharedPrefixCatalog.measure`, and `count_part_tokens`
+    to `PartMeter`. `ping_has_private_suffix` defaults to True for gpt-6-luna on
+    OpenAI only.
     """
 
     def __init__(
@@ -340,7 +355,12 @@ class WorkloadSession:
         self._idle_arguments = None
 
     def _ambient_rate(self, header, system, tools):
-        """Price other threads only in a matching cache namespace and header family."""
+        """Return the chance another thread has cached this header, and its source.
+
+        0.0 when headers are not shared. Otherwise the policy's override, or the
+        fitted traffic for this cache scope when it matches this provider, header
+        and token ruler, else 0.0.
+        """
         if not self.share_headers:
             return 0.0, "thread_isolated"
         if self.policy.ambient_override is not None:
@@ -481,11 +501,14 @@ class WorkloadSession:
         dynamic_tools=None,
         warm_chance=None,
     ):
-        """Pass the actual provider-visible system and tool prefixes, in wire order.
+        """Choose the view to send for `request` and return it as a `PlannedRun`.
 
-        `warm_chance` is how likely the provider still holds the request before, where
-        that is not known, as for a conversation first met in the middle: every view is
-        priced both ways and weighed by it.
+        Pass the actual provider-visible system and tool prefixes, in wire order.
+        `shared_prefix_upper_bound` caps the tokens this request can share with the
+        one before. `warm_chance` is how likely the provider still holds the request
+        before, where that is not known, as for a conversation first met in the
+        middle: every view is priced both ways and weighed by it. Raises
+        `WorkloadAdmissionError` when no view fits.
         """
         if (
             request.thread_id != self.scope.thread_id
@@ -724,6 +747,9 @@ class WorkloadSession:
         Cache counts for the checker must describe this provider request. If
         capacity is unavailable, omit it and keep the reuse diagnosis unknown.
         The cost model has its own estimated cache state and token ruler.
+        `response` is read as an OpenAI Responses API response or terminal event
+        (`response_usage`); for other providers pass the counters. Returns the
+        cache-break event, the idle plan and the absolute ping `due_times`.
         """
         if self._pending is None or self._pending[0] is not plan:
             raise ContractError("expected the current pending request")
@@ -936,6 +962,7 @@ class WorkloadSession:
         output,
         foreground_bound=None,
     ):
+        """Reprice the timers left after a confirmed ping, from its receipt."""
         spec = self.policy.spec
         # A late receipt cannot retroactively dispatch another ping. At equal
         # time the completion is visible to a timer, and a foreground return wins.
@@ -1039,8 +1066,9 @@ class WorkloadSession:
         the cost and next decision. Every confirmed receipt reprices later timers.
         Use the dispatch timestamp for at. Supply completed_at if the receipt
         arrives later. Both timestamps use the foreground clock. Explicit
-        counters attest to the completed ping. Offline replay uses the modeled counters, which
-        leave the provider input anchor untouched.
+        counters or `response`, read as in `complete`, attest to the completed
+        ping. Offline replay uses the modeled counters, which leave the provider
+        input anchor untouched.
         """
         if (
             ping_has_private_suffix is not None
@@ -1263,7 +1291,12 @@ def header_usage(header, reuse):
 
 
 def price_header(spec, header, request_tokens, matching_tokens, read_share=1.0):
-    """Model the header portion of this request's input charge once, in wire order."""
+    """Split the header's share of this request's input charge by component.
+
+    In fresh input token equivalents. Modeled cache reads go to the components in
+    wire order; the rest is charged as a cache write, or as fresh input when the
+    request cannot be cached.
+    """
     eligible = spec.cache_ttl_seconds > 0 and request_tokens >= spec.cache_min_tokens
     factor = spec.input_price_factor(request_tokens)
     cold_rate = factor * (spec.write_multiplier if eligible else 1.0)

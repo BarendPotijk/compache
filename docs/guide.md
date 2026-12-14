@@ -22,23 +22,13 @@ These figures come from the demo’s training conversations. To estimate savings
 
 ## 1. Threads
 
-Choose the [input that matches your application](traces.md). Compache accepts timestamped chat logs, structured turns and supported trace exports. Keep a stable ID for each conversation so you can reserve whole threads for evaluation.
+Choose the [input that matches your application](traces.md): timestamped chat logs or structured turns, [Langfuse](traces.md#from-langfuse), [MLflow or OpenTelemetry](traces.md#from-mlflow-or-an-opentelemetry-export) traces, or [Claude Code and Codex transcripts](traces.md#from-agent-transcripts). Keep a stable ID for each conversation so you can reserve whole threads for evaluation.
 
-### From Langfuse
-
-[Pull sessions by environment, tag or filter, or read an existing export](traces.md#from-langfuse).
-
-### From MLflow or an OpenTelemetry export
-
-[Import MLflow traces or OTLP JSON spans](traces.md#from-mlflow-or-an-opentelemetry-export). For local agent sessions, [import Claude Code or Codex transcripts](traces.md#from-agent-transcripts).
+Without past traces, [record sizes, usage, timing and hashed conversation IDs](traces.md#without-past-traces) through the wrapper or proxy. The record keeps no text. Opting into sampled labeling sends additional billed requests containing conversation text to the provider.
 
 ## 2. Labels
 
 For chat, label which earlier sources a later answer required. Without labels the planner keeps the full history and fits caching. [Build packets, encode alternative sources and check the labels](fitting.md#label-historical-dependencies). For tool-loop workloads, the [agent planner](agents.md) can infer dependencies from reuse of earlier results.
-
-## Without past traces
-
-[Record sizes, usage, timing and hashed conversation IDs](traces.md#without-past-traces) through the wrapper or proxy. Recording defaults to metadata only. Opting into sampled labeling can send additional requests containing conversation text to the provider.
 
 ## 3. Fit
 
@@ -62,7 +52,7 @@ with compache.thread("conversation-17"):
     )
 ```
 
-Pings need a running process. For a chat application without a timer, fit in Python with `ping_counts=(0,)`. If retrieved text is pasted into a user message, the request path can only keep or archive them together. Fit from a forward recording to reflect that grouping. To keep collecting evidence while applying a policy, supply `record=` and optionally `sample=` to the wrapper.
+Pings need a running process. For a chat application without a timer, fit in Python with `ping_counts=(0,)`. If retrieved text is pasted into a user message, the request path can only keep or archive that message as a whole. Fit from a forward recording to reflect that grouping. To keep collecting evidence while applying a policy, supply `record=` and optionally `sample=` to the wrapper.
 
 ### Your app manages requests
 
@@ -75,17 +65,3 @@ compache profile threads.jsonl --labels labels.jsonl --model claude-sonnet-5-5
 ```
 
 It measures tokens per turn, thread length and time away by how far a thread has come, calls and answer time per turn, what the cache returned and what later turns needed, and prints a link that opens the [cost calculator](https://barendpotijk.github.io/compache/) with those numbers filled in. `-o profile.json` writes the same as a file for the calculator's Import button. Details in [calculator.md](calculator.md).
-
-## Beyond the top-level API
-
-`compache.optimizer` holds the engine: `solve_workload`, `replay_workload`, `WorkloadPolicy` and `WorkloadSession`. Use it for a tokenizer callback instead of the byte estimate, a cache-break checker stored in SQLite, shared system prompts across threads, several model calls per turn, or a comparison against your host's own call ledger. Each is a keyword argument documented on the function.
-
-| Model spec field | Meaning |
-|---|---|
-| `model_id` | Name written on the policy |
-| `context_tokens` | Largest input the model accepts |
-| `cache_ttl_seconds`, `cache_min_tokens`, `cache_block_tokens` | The provider's cache lifetime, smallest cacheable prefix and block size |
-| `read_multiplier`, `write_multiplier`, `output_multiplier` | Price of a cached, a newly cached and an output token, relative to an input token |
-| `long_input_threshold`, `long_input_factor`, `long_output_factor` | Surcharge above a request size, with `"schema_version": "compache-model-spec-v2"` |
-| `ping_output_tokens`, `expansion_output_tokens` | Output a ping and a fetch-back request are expected to produce |
-| `bytes_per_token`, `part_overhead_tokens`, `byte_limit` | The size estimate and the request size limit |

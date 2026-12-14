@@ -33,6 +33,8 @@ def passage(n):
 
 
 class Clock:
+    """Time moved by hand: a call returns `at`."""
+
     def __init__(self, at=1_790_000_000.0):
         self.at = at
 
@@ -808,7 +810,7 @@ class PolicyTests(unittest.TestCase):
 
     @staticmethod
     def reopening(base):
-        """A model that fetches back the notice it finds before it goes on."""
+        """A model that, where a request holds a notice, fetches that part back with `reopen` before it answers."""
 
         def script(request):
             made = base(request)
@@ -912,7 +914,7 @@ class PolicyTests(unittest.TestCase):
 
     @staticmethod
     def never_done(times):
-        """A model that fetches again and again when a question meets a notice: `times` questions long."""
+        """A model that, for the first `times` questions asked where a notice stands, calls `reopen` until a request comes without one."""
         left = [times]
 
         def script(request):
@@ -1215,7 +1217,8 @@ class StableCacheTests(unittest.TestCase):
                 app.system = f"{SYSTEM} It is {self.clock.at:.0f} now."
                 app.turn(f"Question {n}?", passage(n))
                 sent.append(self.away())
-        # After its first turn nothing had shown anything, and its cache counted as holding.
+        # After its first turn nothing had shown yet that its instructions change, so its cache
+        # counted as holding and got its ping.
         self.assertEqual(sent, [1, 0, 0])
         self.assertEqual(self.live.stats["pings"], 1)
         self.assertEqual(self.live.stats["pings_held"], 2)
@@ -2801,8 +2804,8 @@ class ClockTests(unittest.TestCase):
 
 class NoticeTests(unittest.TestCase):
     def test_a_notice_says_its_part_was_seen_in_full_and_is_as_long_as_it_counts(self):
-        # A model that only finds a reference where text should be takes what it wrote from that
-        # text for made up: live, it fetched everything again, or took right answers back.
+        # A model that finds only a reference where the text was takes what it wrote from that
+        # text for made up. Live, it fetched everything back, or took right answers back.
         from compache.optimizer.parts import NOTICE_BYTES, Source, placeholder
 
         for kind, seen in (

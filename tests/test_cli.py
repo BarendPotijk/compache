@@ -1,4 +1,4 @@
-"""The command line: fit, replay, profile, check, packets and models."""
+"""The command line: fit, replay, profile, check, packets, pull, models and the version."""
 
 import io
 import json

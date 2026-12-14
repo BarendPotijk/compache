@@ -1,4 +1,8 @@
-"""Foreground returns replace a native ping's maintenance-only tail."""
+"""Pings that end in a message of their own (`ping_has_private_suffix`).
+
+The user's next request does not carry that message, so it can count at most on what the request
+before the ping left in the cache, never on what the ping added.
+"""
 
 import tempfile
 import unittest

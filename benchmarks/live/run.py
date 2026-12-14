@@ -250,7 +250,11 @@ def extra(args, model: str, cache: bool = True) -> dict:
 
 
 def play(app, conversation: dict, name: str, pace, on_turn=None) -> list[dict]:
-    """One conversation through an application: what was asked, what was answered, and when."""
+    """One conversation through an application, `pace` waiting between turns.
+
+    Returns per turn its answer and the seconds it took, or the error that ended
+    the conversation.
+    """
     turns, runs = [], conversation["runs"]
     for n, run in enumerate(runs, 1):
         if n > 1:
@@ -360,8 +364,8 @@ def check(args):
     def one(way: str, kind: str, model: str, *, proxy: bool = False):
         if wanted and way not in wanted:
             return
-        # A model does not answer the same way twice. A way that fails is tried once more,
-        # and the result says how many tries it took.
+        # A model does not answer the same way twice. A way that fails is tried again, up to
+        # --tries times, and the result says how many tries it took.
         failed = []
         for tries in range(1, args.tries + 1):
             # Each try is a conversation of its own.
@@ -843,7 +847,7 @@ def fit(args):
 def grade(
     client, args, question: str, note: dict, reference: str, answer: str, spend: Spend
 ):
-    """Whether an answer conveys the key facts, as the same small model judges it."""
+    """Whether an answer conveys the key facts, as --model judges it. None when the verdict cannot be read."""
     asked = (
         f"USER MESSAGE:\n{question}\n\nKEY FACTS:\n"
         + "\n".join(f"- {fact}" for fact in note["key_facts"])

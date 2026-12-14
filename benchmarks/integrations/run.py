@@ -51,13 +51,15 @@ def row(bill, turns) -> dict:
 
 
 def measure(only=None) -> dict:
+    """Play every installed integration, or those in `only`, with every user, alone and with compache."""
     users, policies = {}, {}
     for name in harness.USERS:
         user = harness.load(name)
         policy = policies[name] = harness.fit(user)
         held = harness.threads(user, "test")
         turns = sum(len(c["turns"]) for c in user["test"])
-        # The same application on the provider's one-hour cache, as the strongest thing it can do alone.
+        # The application alone, on the default cache and on the provider's one-hour cache: the
+        # strongest thing it can do without compache.
         alone = harness.play(
             user, "anthropic" if harness.available("anthropic") else "proxy"
         )

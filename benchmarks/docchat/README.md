@@ -58,7 +58,7 @@ Each column is a turn and each row a kind of part. Most turns need nothing earli
 | 4 minutes | Up to 3 | Five minutes | $143 | $37 | $24 | 83% |
 | 30 minutes | Up to 3 | One hour | $286 | $108 | $32 | 89% |
 
-Cost per 1,000 turns on the 15 held-out threads (625 turns), at list prices, including the cost of fetching back what the cut archived. The saving is against keeping everything with the default five-minute cache. Caching alone is the cheapest of ten lifetime and ping settings, picked on these same threads. A cut waits for a return that finds the cache cold. Where users are back in 30 seconds the policy keeps 57% of the history tokens, and 92% of the 181 held-out turns that need history still have enough of it in view. Where they take 30 minutes it keeps 27%, and 88%. It was the cheapest of the 42 policies the fit priced in two of the three cases and within 3% in the third.
+Cost per 1,000 turns on the 15 held-out threads (625 turns), at list prices, including the cost of fetching back what the cut archived. The saving is against keeping everything with the default five-minute cache. Caching alone is the cheapest of ten lifetime and ping settings, picked on these same threads by [`compare/run.py price`](../compare/README.md). A cut waits for a return that finds the cache cold. Where users are back in 30 seconds the policy keeps 57% of the history tokens, and 92% of the 181 held-out turns that need history still have enough of it in view. Where they take 30 minutes it keeps 27%, and 88%. It was the cheapest of the 42 policies the fit priced in two of the three cases and within 3% in the third.
 
 Then Sonnet 5.5 answered 30 held-out turns twice, and Sonnet 5.5 graded each answer against the turn's key facts.
 
@@ -86,17 +86,16 @@ Turn types: `lookup` asks something new, `follow_up` asks on from the previous t
 ## Build and run
 
 ```sh
-python benchmarks/docchat/docchat.py build --cache dl --work work --output docchat-mixed --clock mixed
+python benchmarks/docchat/docchat.py build --cache dl --work work --output docchat-mixed --clock mixed --docs 2
 
-export PYTHONPATH=benchmarks/docchat
 python benchmarks/docchat/run.py cost --data docchat-fast docchat-mixed docchat-slow --output cost.json
-python benchmarks/docchat/run.py answers --data docchat-mixed --recipe '<recipe from cost.json>' --work work --output answers.json
+python benchmarks/docchat/run.py answers --data docchat-mixed --recipe '<recipe from cost.json>' --work work --turns 30 --output answers.json
 ```
 
 - Model calls go through the `claude` command line under your own login. Every answer is stored in `work/calls`, so a stopped build resumes and a second build with another `--clock` asks nothing new. `--dry-run` plans without calling a model.
-- `--docs`, `--short`, `--medium` and `--long` set the size. `--clock` is `fast`, `mixed` or `slow`, or `tracelab`, which follows quantiles published for coding-agent sessions.
+- `--docs` sets the documents per domain, 2 in the first build and 10 by default, and `--short`, `--medium` and `--long` the threads of each length per document. `--clock` is `fast`, `mixed` or `slow`, or `tracelab`, which follows quantiles published for coding-agent sessions.
 - A third of each domain's documents is the held-out set, chosen by hash of the document ID. Threads follow their document.
-- Output: `traces/`, `labels/`, `grading/` and `manifest.json`, one file per thread. `compache fit docchat-mixed/traces --labels docchat-mixed/labels --model claude-sonnet-5-5` reads them directly.
+- Output: `traces/`, `labels/` and `grading/` with one file per thread, and `manifest.json`. `compache fit docchat-mixed/traces --labels docchat-mixed/labels --model claude-sonnet-5-5` reads them directly.
 - The first build took 6,262 writer calls and 1,227 judge calls, about $35 at list prices. The 30-turn answer run took 106 calls and $23, almost all of it the full-history side.
 - `run.py grid` and `run.py thread` write the data behind the two figures, which `scripts/figures.py` draws.
 

@@ -1,4 +1,4 @@
-"""Versioned, deterministic optimizer artifacts. Prices are caller assumptions."""
+"""ModelSpec, and the validation and hashing helpers the package shares."""
 
 from __future__ import annotations
 
@@ -62,6 +62,7 @@ def freeze_json(value):
 
 
 def seconds(value: str) -> float:
+    """Parse a timezone-aware ISO 8601 timestamp to POSIX seconds."""
     try:
         dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
         if dt.tzinfo is None or dt.utcoffset() is None:
@@ -72,6 +73,10 @@ def seconds(value: str) -> float:
 
 
 def number(value, name, low=0, high=math.inf, integer=False):
+    """Raise ContractError unless `value` is a finite int or float in [low, high].
+
+    With `integer` only an int passes. A bool never does.
+    """
     if (
         type(value) not in ((int,) if integer else (int, float))
         or not math.isfinite(value)
@@ -100,6 +105,12 @@ class Artifact:
 
 @dataclass(frozen=True)
 class ModelSpec(Artifact):
+    """A model's context window, cache rules and prices, as the caller assumes them.
+
+    Prices are multiples of one uncached input token, so every cost computed from
+    them is in fresh input token equivalents. docs/guide.md lists the fields.
+    """
+
     model_id: str
     context_tokens: int = 4096
     cache_ttl_seconds: float = 300
@@ -193,6 +204,11 @@ class ModelSpec(Artifact):
         return self.output_multiplier
 
     def token_charge(self, fresh, writes, reads, output):
+        """Price one request's token counts in fresh input token equivalents.
+
+        The long-input tier applies when fresh + writes + reads exceeds
+        `long_input_threshold`.
+        """
         size = fresh + writes + reads
         input_cost = (
             fresh + writes * self.write_multiplier + reads * self.read_multiplier

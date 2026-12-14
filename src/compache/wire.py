@@ -54,9 +54,11 @@ class Slot:
     so one part: a tool that answers in several text blocks still retrieved once.
     `closes` marks an answer that says nothing and calls no tool: it has no
     text to decide on, and still ends its turn. `answers` marks what a tool
-    returned to the model that called it: the turn goes on from there. A result
-    that holds pictures too goes out of view as a `whole`: that is where all of
-    it sits. One that holds something else `stays`.
+    returned to the model that called it: the turn goes on from there. `whole`
+    is the path of a result's full content where it holds pictures, documents
+    or sound beside its text: a result that goes out of view is replaced there.
+    `stays` marks a result that holds other blocks beside its text, which no
+    notice can stand for, so it stays in view.
     """
 
     kind: str
@@ -112,7 +114,11 @@ class LeftAlone(Exception):
 
 
 def _enclosed(held: str, base: int, per_token: float) -> int:
-    """Tokens of reasoning that an enclosed text holds, at a guess. Claude and GPT, seen on 2026-11-24."""
+    """Reasoning tokens in an encrypted or signed payload, at a guess.
+
+    Its length past `base` characters, at `per_token` characters a token, and at
+    least 16. Fitted to Claude and GPT on 2026-11-24.
+    """
     return max(16, round((len(held) - base) / per_token))
 
 
@@ -150,7 +156,10 @@ def _hashed(value: Any) -> str:
 
 
 def shape(body: dict) -> tuple[str, ...]:
-    """What reasoning in a request is bound to, as hashes: what opens it, then each of its messages."""
+    """What reasoning in a request is bound to, as hashes: one of its system prompt and tools, then one per message.
+
+    Cache marks, Claude Code's billing line and tools that load only when asked for are left out.
+    """
     system = _blocks_of(body.get("system"))
     if isinstance(system, list):
         system = [
@@ -174,7 +183,10 @@ def shape(body: dict) -> tuple[str, ...]:
 
 
 def changed(before: tuple, now: tuple) -> int | None:
-    """The first message from which on a request holds something else than one before it. None where none."""
+    """The first message at which two `shape`s differ, 0 where the system prompt or tools do.
+
+    None where the shorter is the start of the longer.
+    """
     for k, (was, is_) in enumerate(zip(before, now)):
         if was != is_:
             return max(0, k - 1)
@@ -335,8 +347,8 @@ def prefix(
 ) -> Prefix:
     """A request as the provider's cache reads it.
 
-    `model` is what it is asked of where the request does not say. `tail` pieces at its end stand
-    there for this request only, as a note that is asked does. `known` takes the hash of each
+    `model` is what it is asked of where the request does not say. `tail` is how many pieces at
+    its end are there for this request only, such as an added note. `known` takes the hash of each
     piece by the object it was read from, and gives it back the next time: a request is read
     twice, as the application wrote it and as it goes out, and the two share most of their pieces.
     `ours` says that it goes out with a cache mark of ours at the end of its conversation, which
@@ -363,8 +375,8 @@ def prefix(
             spoken = at
     if known is not None and not known:
         known.update(zip(map(id, map(itemgetter(0), pieces)), each))
-        # What is set for a request is read anew each time. And an object that is kept stays
-        # what its number says.
+        # What is set for a request is read anew each time. The pieces are kept with the hashes,
+        # so that no other object takes over the id() of one.
         del known[id(None)]
         known["pieces"] = pieces
     # A provider that is told what to cache holds a request up to its last mark, and nothing of
@@ -512,10 +524,10 @@ def with_default_lifetime(body: Any) -> Any:
 def _header_marked(body: dict, mark: dict, spot, ahead) -> dict:
     """A request whose instructions and tools are cached as `mark` says, the conversation behind them as before.
 
-    `ahead(path)` says whether a mark is one of theirs. What is marked there
-    already is marked so, and else `spot` gives the place for a mark: its path
-    and the content to put there. A longer lifetime may come ahead of a shorter
-    one, so nothing else has to change.
+    `ahead(path)` says whether a mark is one of theirs. Marks there already take
+    `mark`'s lifetime. Where there are none, `spot(body, mark)` gives the path and
+    value of a new one, unless the request holds four marks. A longer lifetime may
+    come ahead of a shorter one, so nothing else has to change.
     """
     marks = _marks(body)
     found = [path for path in marks if ahead(path)]
@@ -541,6 +553,7 @@ def _marks_in(body: Any) -> int:
 
 
 def has_cache_mark(body: Any) -> bool:
+    """Whether a request, or a part of one, holds a cache mark."""
     return bool(_marks_in(body))
 
 
@@ -581,7 +594,7 @@ def _marked_at_end(
     takes four marks. A mark within the conversation is the application's own way of caching
     it: ours goes behind those only where `beside` says so, and not where one of them stands
     in its last message. `ahead` and `said` are what opens the request and its conversation,
-    to count their marks in. `told`, where given, learns `behind` where ours goes behind those.
+    to count their marks in. Where ours goes behind those, `told["behind"]` is set, if `told` is given.
     """
     if _is_mark(body.get("cache_control")):
         return body
@@ -637,6 +650,11 @@ def _with_boundaries(body: dict, places, pieces) -> dict:
 
 
 def _with_boundary(body: dict, at: int, pieces, placed: list) -> dict:
+    """A cache mark on the last block that can take one before message `at`, its path added to `placed`.
+
+    Where four marks are in use, one goes first: one of two or more ahead of the conversation,
+    else the earliest within it that is neither the last nor in `placed`.
+    """
     found = _marks(body)
     used = len(found) + ("cache_control" in body)
     for i in range(min(at, len(body["messages"])) - 1, -1, -1):
@@ -746,9 +764,9 @@ class TextStream:
     `end` returns what is still owed when the provider's stream is over.
     `text` is the reply as the application has seen it. Every dialect builds on
     this, and sets `again` when the provider stopped only to call the tool
-    named here: the caller then answers the calls in `ours`, sends `said` back
-    and feeds the next stream into the same object. `over` says that nothing
-    more will come, where the API has an event for that.
+    named here: the caller then answers the calls in `ours`, sends `said` back,
+    calls `next_round` and feeds the next stream into the same object. `over`
+    says that nothing more will come, where the API has an event for that.
     """
 
     def __init__(self, dialect, tool: str | None = None):
@@ -952,6 +970,7 @@ class OpenAIChat:
 
     @classmethod
     def with_note(cls, body: dict, text: str) -> dict:
+        """The request with `text` at its end, for this request only."""
         body = cls.pinned(body)
         return {
             **body,
@@ -1057,6 +1076,7 @@ class OpenAIChat:
 
     @staticmethod
     def with_boundaries(body: dict, places) -> dict:
+        """The request with a cache mark ahead of each message at `places`, for a model that has to be told."""
         model = str(body.get("model") or "")
         if "claude" not in model and "anthropic" not in model:
             return body
@@ -1113,7 +1133,10 @@ class OpenAIChat:
 
     @staticmethod
     def with_tool(body: dict, tool: dict, instructions: str = "") -> dict:
-        """The request with one more tool, and how to use it at the end of the system prompt."""
+        """The request with one more tool, and how to use it at the end of the system prompt.
+
+        Every dialect takes `tool` in this API's form, `{"type": "function", "function": ...}`.
+        """
         if not instructions:
             return {**body, "tools": [*(body.get("tools") or ()), tool]}
         messages = list(body["messages"])
@@ -2083,6 +2106,8 @@ class OpenAIResponses:
     def with_note(cls, body: dict, text: str) -> dict:
         return {**body, "input": [*cls._items(body), {"role": "user", "content": text}]}
 
+    # OpenAI caches a request's start without being told: this, `with_header_lifetime` and
+    # `with_boundaries` leave a request as it is.
     @staticmethod
     def with_cache_mark(
         body: dict,
@@ -2156,7 +2181,7 @@ class OpenAIResponses:
 
     @classmethod
     def with_cleared(cls, body: dict, text: str) -> dict:
-        """The request with a word at its end on what was left out of it."""
+        """The request with `text`, which says what was left out of it, as a developer message at its end."""
         said = {"type": "input_text", "text": text}
         last = {"type": "message", "role": "developer", "content": [said]}
         return {**body, "input": [*cls._items(body), last]}
@@ -2316,9 +2341,10 @@ class OpenAIResponses:
     class Stream(TextStream):
         """A Responses stream. Items of one tool are taken out, and the reply goes on without them.
 
-        A reply's closing event repeats everything it held, so a note cannot be
-        filtered out of one. Reasoning is held back until it shows what it led
-        to: an application may not be given reasoning without what followed it.
+        A reply's closing event repeats every item it held, so once one is taken
+        out, that event is rebuilt from the items passed on. Reasoning is held
+        back until it shows what it led to: an application may not be given
+        reasoning without what followed it.
         """
 
         _ENDS = ("response.completed", "response.incomplete", "response.failed")
@@ -2560,6 +2586,8 @@ class Gemini:
         parts = [*(body["contents"][at].get("parts") or ()), {"text": text}]
         return put(body, ("contents", at, "parts"), parts)
 
+    # Gemini caches a request's start without being told and takes no cache marks: this,
+    # `with_header_lifetime` and `with_boundaries` leave a request as it is.
     @staticmethod
     def with_cache_mark(
         body: dict,
@@ -2650,7 +2678,7 @@ class Gemini:
         function = tool["function"]
 
         def plain(schema):
-            # Gemini's schema dialect has no additionalProperties and no length limits.
+            # Gemini's schema dialect has no additionalProperties, length limits or minimum.
             if isinstance(schema, dict):
                 dropped = ("additionalProperties", "minLength", "maxLength", "minimum")
                 return {k: plain(v) for k, v in schema.items() if k not in dropped}
@@ -2887,7 +2915,7 @@ def _spoken(value: Any) -> list[str]:
 
 
 def landmark(message: Any) -> str:
-    """What a message is known by, whatever of it is rendered anew: the calls it makes or answers, else its words.
+    """A hash that knows a message however it is rendered: of its role and the call IDs it makes or answers, else its words.
 
     Cache marks come and go, and a text may stand there as a string or in pieces.
     """

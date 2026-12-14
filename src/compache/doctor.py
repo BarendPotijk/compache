@@ -2,7 +2,7 @@
 
 It looks at this machine only: which agents and SDKs are installed, what is set,
 what is on record. A request is sent through a proxy of its own to a model of its
-own, so that the way through compache is known to work. Keys are named, never read.
+own, so that the way through compache is known to work. Keys are named, never shown.
 """
 
 from __future__ import annotations

@@ -1,10 +1,11 @@
 """A policy for when there is nothing to fit on yet.
 
 compache fits a policy to your own conversations. Before any are recorded,
-`default_policy` gives one fitted to a default workload instead: the one the
-cost calculator opens with, or for an agent public coding-agent runs. It is a
-place to start from while a record of your own traffic builds up, not a
-substitute for it: a default is one point, and your workload is somewhere else.
+`default_policy` gives one to start from instead: fitted to the workload the
+cost calculator opens with, or for an agent, the recipe that did well on
+public coding-agent runs. It is a place to start from while a record of your
+own traffic builds up, not a substitute for it: a default is one point, and
+your workload is somewhere else.
 
     policy = compache.default_policy("claude-sonnet-5-5")
     client = compache.wrap(client, policy, record="compache-record", sample=0.1)
@@ -113,7 +114,7 @@ def default_policy(
     """The policy fitted to the default workload, for `model`.
 
     `model` is a known model name or a model spec, as for `fit`. `agent` gives
-    the policy for loops of tool calls, fitted on public coding-agent runs.
+    the policy for loops of tool calls, chosen on public coding-agent runs.
     `changes` replace entries of `WORKLOAD`, for a default that is nearer to
     what you expect, such as `retrieved_tokens=(4_000, 9_000)`.
     """

@@ -3,11 +3,12 @@
 None of them knows compache. It goes in from outside: by wrapping the client
 an application is given, or by giving it a client whose base URL is the proxy.
 
-    tool-loop      OpenAI SDK, Chat Completions, a search tool the model calls
-    stuffed        OpenAI SDK, Chat Completions, the passages pasted into the question
-    claude-loop    Anthropic SDK, Messages API, the tool loop of Anthropic's guide
-    responses      OpenAI SDK, Responses API, a search tool the model calls
-    agent          LangChain `create_agent` on `ChatOpenAI`, with a checkpointer
+    tool-loop           OpenAI SDK, Chat Completions, a search tool the model calls
+    tool-loop-streamed  the same, streamed
+    stuffed             OpenAI SDK, Chat Completions, the passages pasted into the question
+    claude-loop         Anthropic SDK, Messages API, the tool loop of Anthropic's guide
+    responses           OpenAI SDK, Responses API, a search tool the model calls
+    agent               LangChain `create_agent` on `ChatOpenAI`, with a checkpointer
 
 `turn(question, passages)` plays one user message and returns the answer. The
 passages are what the application's search finds for it.
@@ -50,7 +51,7 @@ class App:
     ):
         self.client, self.model, self.limit = client, model, limit
         self.system = system + INSTRUCTIONS
-        # Sent with every request: how a gateway is told which provider to use.
+        # Extra body fields of every request, such as a gateway's provider choice or a cache mark.
         self.extra = extra or {}
         self.calls = 0
 

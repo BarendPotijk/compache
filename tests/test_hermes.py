@@ -20,7 +20,7 @@ from test_live import SEARCH, SYSTEM, Clock, fitted, looping, passage
 
 
 def stand_in():
-    """`agent.context_engine` as far as a context engine needs it: the abstract base and its defaults."""
+    """`agent.context_engine` from HERMES_REPO, or a stand-in put in `sys.modules`: the abstract base and its defaults."""
     if os.environ.get("HERMES_REPO"):
         sys.path.insert(0, os.environ["HERMES_REPO"])
         import agent.context_engine

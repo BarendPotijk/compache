@@ -27,7 +27,7 @@ One JSON object per line, one conversation each. A file, a gzipped file or a fol
 |---|---|
 | `role` | `user`, `assistant` or `system`. Retrieved or tool text is `retrieval`, `tool`, `context`, `document` or `function`. A `tool_result` block inside a user message also counts as retrieved text. Every assistant message counts as one model call of its turn |
 | `content` | Text, or a list of text blocks. Sizes are estimated from it at four bytes a token |
-| `at` | When the message was sent: ISO time or seconds since the epoch. Needed on every user message, used on assistant messages when present. `created_at`, `timestamp` and `time` are read too. A time without a zone is taken as UTC |
+| `at` | When the message was sent: ISO time or seconds since the epoch. Needed on each user message that opens a turn, used on assistant messages when present. `created_at`, `timestamp` and `time` are read too. A time without a zone is taken as UTC |
 | `id` | Optional name of a retrieved document |
 | `usage` | Optional, on an assistant message: the provider's usage as returned. Its output count replaces the estimate, and its cache read says how much of the last request the turn found cached |
 | `model` | Optional, on an assistant message or on the thread: the model that answered. `fit` prices the threads as the model most of them record |
@@ -52,7 +52,7 @@ If your application records which sources an answer cited, say so: give the retr
 
 A thread in either shape may also carry `"tools"`, the tool definitions sent on every request, and `"observed_until"`, when the record was read.
 
-### From Langfuse
+## From Langfuse
 
 Set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` to the credentials for the project you want to export. For a self-hosted or regional instance, set `LANGFUSE_BASE_URL` to its origin.
 
@@ -83,7 +83,7 @@ A session becomes a thread. The export can carry the model, system prompt, tools
 - **Host.** Langfuse Cloud by default, `LANGFUSE_BASE_URL` for another region or your own Langfuse 4.
 - **Checked** on Langfuse Cloud with the OpenAI drop-in, the Anthropic SDK's own spans, the OpenTelemetry Anthropic instrumentation and `@observe` functions.
 
-### From MLflow or an OpenTelemetry export
+## From MLflow or an OpenTelemetry export
 
 ```sh
 compache pull mlflow --tracking-uri http://localhost:5000 --experiment chat -o threads.jsonl.gz
@@ -128,9 +128,7 @@ compache fit compache-record --model claude-sonnet-5-5    # threads and labels b
 | For a sampled turn | The labels of the earlier parts its reply named, such as `R3.1` or `A2` |
 | Never | Any text of a conversation. A conversation's ID is kept as a hash |
 
-The default `sample=0` records metadata. With `sample=0.1`, approximately one turn in ten can trigger a billable labeling request to the model provider.
-
-`sample` is the share of turns that are asked. Once a sampled reply is in, compache sends one short request of its own: the conversation, the reply, and the conversation's parts by label and first words, with the request to name the parts the reply needed in one line, `<!-- refs: {R3.1} {A2} -->`. Your application's request and its reply are untouched, whatever their form. The extra cost depends on the provider, prompt length and sampling rate.
+`sample` is the share of turns that are asked what they needed. The default, 0, records metadata only. With `sample=0.1`, about one reply in ten is followed by one short billed request of compache's own: the conversation, the reply, and the conversation's parts by label and first words, with the request to name the parts the reply needed in one line, `<!-- refs: {R3.1} {A2} -->`. Your application's request and its reply are untouched, whatever their form. [How notes become labels](how-it-works.md#notes-from-the-model)
 
 `notes="inline"` asks in the reply itself and saves that request. The reply then answers a request with one more paragraph in it, and that can change the answer: in the [live runs](../benchmarks/live/README.md#a-note-after-the-reply-or-in-it) a fact was wrong in 3 of 8 conversations on Gemini 3.5 Flash Lite and in 2 of 10 on Claude Haiku 5.5 through the Messages API, against none of them when the note was asked afterwards or not at all.
 
@@ -151,5 +149,7 @@ Either way, a reply that ignores the request leaves its turn unlabelled, and a p
 For a policy from the first day, `compache default --model claude-sonnet-5-5` writes the one fitted to the default workload of the calculator. Refit on your record as it grows.
 
 For an agent, no notes are needed: [it learns from its loops](agents.md#how-it-learns).
+
+## Check what was read
 
 For an exported threads file, run `compache check threads.jsonl.gz` and compare the reported thread and turn counts with the source. For a recording, pass the record directory itself. Continue with [labeling, fitting and replay](fitting.md).

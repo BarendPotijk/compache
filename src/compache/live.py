@@ -77,7 +77,7 @@ def strict() -> bool:
 
 
 _REOPEN = REOPEN_TOOL["function"]["name"]
-# The tool as a model in a live conversation is told about it: what a notice is, and what to do with one.
+# The `reopen` tool as a chat's model is told about it: what a notice is, and what to do with one.
 _REOPEN_TOOL = {
     "type": "function",
     "function": {
@@ -211,6 +211,7 @@ _CLEARED = (
     "one again when you need something from it that you did not write down:"
 )
 _HANDLE = re.compile(r"ctx:[0-9a-f]{24}")
+# The statuses of a request the provider refused as written: only these send it again in a plainer form.
 _REFUSED = (400, 422)
 # What Claude's cache marks ask for where they name no lifetime.
 _FIVE_MINUTES = 300
@@ -221,7 +222,8 @@ _ROUNDS = 3
 _AGENT_ROUNDS = 8
 # How many of the newest tool results are looked at to find the loop a request goes on with.
 _LOOK_BACK = 64
-# The ID of a tool call that is found once. Others count, and two conversations may have the same.
+# A tool call ID that is unique to its call: 16 or more letters mixed with digits, or a UUID. Other
+# IDs count up, as call_1 and call_2 do, and two conversations may share them.
 _ONE_OF_A_KIND = re.compile(
     r"(?=[^\W_]*[0-9])(?=[^\W_]*[A-Za-z])(?<![A-Za-z0-9])[A-Za-z0-9]{16,}"
     r"|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
@@ -279,7 +281,7 @@ class _Found:
 
     @property
     def taken(self) -> Any:
-        """As the policy's session takes it."""
+        """The part as the policy's session takes it: its text, with `stays` and `more` where the result holds more than text."""
         first = self.slots[0]
         if first.stays or first.whole is not None:
             more = {"stays": first.stays, "more": first.whole is not None}
@@ -390,6 +392,7 @@ class _Pending:
     reopened: list = field(default_factory=list)
 
     def copy(self) -> _Pending:
+        """A copy for a conversation that goes on from this turn, with none of its requests in flight."""
         return replace(
             self,
             seen=list(self.seen),
@@ -439,7 +442,11 @@ class _Wanted:
             self.once.add(self.texts[name])
 
     def returned(self, name: str, text: str, gone) -> bool:
-        """A tool returned this. Says whether the model is going round, by what is `gone`."""
+        """A tool returned `text` as result `name`. True where the model is going round.
+
+        That is where, for several texts, a result that `gone` says is out of view came back
+        more than once, returned again or fetched back.
+        """
         said = hash(text)
         before = self.latest.get(said)
         self.latest[said], self.texts[name] = name, said
@@ -456,6 +463,8 @@ class _Wanted:
 
 @dataclass
 class _Conversation:
+    """What is known of one conversation: its policy session, the turn under way, and its cache."""
+
     # The name its policy session and its parts go by, and the name it is recorded under.
     thread_id: str
     chain: str
@@ -475,7 +484,8 @@ class _Conversation:
     turns: int = 0
     pending: _Pending | None = None
     lock: Any = field(default_factory=threading.RLock)
-    # What a ping is built from: the dialect, the last request without mark or note, its answer, how to send.
+    # What a ping is built from: the dialect, the latest request without its note, its answer (None
+    # while its tools run), and how to send.
     last: tuple | None = None
     pings_off: bool = False
     # Whether the model has the `reopen` tool: from the first archived part on.
@@ -680,10 +690,10 @@ def _said_wrong(result: Result) -> dict:
 
 
 class _Later:
-    """A thread for what must not be done while something is collected.
+    """A thread for work that must not run while the garbage collector finalizes a stream.
 
     That happens in whatever thread comes by, which may hold a lock, or be the
-    event loop that would have to do it.
+    event loop that would have to do the work.
     """
 
     def __init__(self):
@@ -874,6 +884,7 @@ def _answer(segment: _Segment) -> str:
 
 
 def _link(chain: str, segment: _Segment) -> str:
+    """The chain after a turn: a hash of the chain before it and of what the turn said."""
     said = [segment.question, [s.text for s in segment.retrievals], _answer(segment)]
     return hashlib.sha256((chain + json.dumps(said)).encode()).hexdigest()
 
@@ -941,7 +952,10 @@ class Live:
     `notes` says how: `"apart"` in a short request of its own after the reply,
     which leaves the reply untouched by construction, or `"inline"` in the
     reply itself, which saves that request and lets the note weigh on the
-    answer. Notes need a record to go to.
+    answer. Notes need a record to go to. `salt` changes which turns are
+    sampled, and `clock` stands in for `time.time`. `max_conversations` and
+    `max_bytes` bound how many conversations, and how much of their text,
+    are kept in memory.
     """
 
     def __init__(
@@ -1004,12 +1018,14 @@ class Live:
         self._by_answer: OrderedDict[tuple, tuple] = OrderedDict()
         # The conversations that a keep-warm ping is planned for.
         self._warm: dict[int, _Conversation] = {}
+        # How many conversations each name a request gave was met with.
         self._names: dict[str, int] = {}
         # The conversation a name was last seen in, for a host that tells us about it by name.
         self._latest: OrderedDict[str, _Conversation] = OrderedDict()
         # Where conversations that were let go for want of requests stood, and how many turns they
         # had: one that goes on from exactly there is this process's own, and its cache has expired.
         self._let_go: OrderedDict[str, int] = OrderedDict()
+        # The JSON schemas, by digest, that the provider refused with the note's property in them.
         self._bad_schemas: set[str] = set()
         # Whether the conversations that open a certain way sent their requests again as they had
         # sent them, by the hash of what opens them and by whether a turn began or went on: a new
@@ -1226,6 +1242,7 @@ class Live:
 
     @staticmethod
     def _loop(chain: str, question: str, seen: list) -> str:
+        """The key for tool calls without IDs: where the turn stands, its question and its results so far."""
         said = json.dumps([chain, question, seen]).encode()
         return "loop:" + hashlib.sha256(said).hexdigest()
 
@@ -1308,6 +1325,7 @@ class Live:
 
     @staticmethod
     def _opens(scan) -> tuple:
+        """The size in bytes of the instructions and of the tools that open a request."""
         tools = _size(json.dumps(scan.tools)) if scan.tools else 0
         return _size(scan.system), tools
 
@@ -1486,6 +1504,7 @@ class Live:
         return conversation.at
 
     def _index(self, conversation: _Conversation, chain: str) -> None:
+        """File a conversation under `chain`, where it stands now, and no longer where it stood."""
         with self._lock:
             left = [
                 c
@@ -1563,7 +1582,12 @@ class Live:
         return self._view(path, body, thread).body
 
     def show(self, path: str, body: Any, *, thread: str) -> Shown:
-        """The same for a host with several agents under one name: what comes back is told of its own reply."""
+        """`view` for a host with several agents under one name.
+
+        The `Shown` it returns stands for this one request, which counts as in flight
+        until its `heard` or `over`. What its `heard` reports is booked to this
+        request's turn, not to the latest conversation of the name.
+        """
         shown = self._view(path, body, thread)
         shown.begin()
         return shown
@@ -1736,7 +1760,7 @@ class Live:
     # -- the cache lifetime --------------------------------------------------
 
     def _start(self, conversation, name, scan) -> Any:
-        """Apply the policy to a conversation from here on. Returns it, or None where there is none."""
+        """Apply the policy to a conversation from here on. Returns the policy, or None where there is none."""
         policy = self.policy
         if self.learner is not None:
             # Chosen once. One that was left alone stays alone.
@@ -1790,7 +1814,10 @@ class Live:
         elif self.policy is not None:
             self.policy = self.policy.at_default_lifetime()
 
+    # -- what goes out -------------------------------------------------------
+
     def _exchange(self, path, body, send, thread, at=None, asks=True) -> Result:
+        """What `exchange` and `observe` share. `at` is when an observed call went out and came back."""
         self.stats["calls"] += 1
         try:
             self._sweep()
@@ -2123,7 +2150,7 @@ class Live:
 
     @staticmethod
     def _reasoned(call: _Call, reply) -> None:
-        """It did: what stood ahead of it is worth its hashes."""
+        """Where a reply holds reasoning, keep the shape of the request it was made behind."""
         conversation = call.conversation
         if reply.reasons and call.sent is not None:
             # A gateway may have a name of its own for the model, which is known once it has replied.
@@ -2131,6 +2158,8 @@ class Live:
                 call.dialect, call.body, conversation.answered
             ):
                 conversation.sent_as, call.sent = wire.shape(call.sent), None
+
+    # -- sending -------------------------------------------------------------
 
     def _carry(self, call: _Call, scan) -> Result:
         """Send the request, fall back to plainer forms of it if it is refused, and read the reply."""
@@ -2306,6 +2335,8 @@ class Live:
         )
         return False
 
+    # -- refused requests ----------------------------------------------------
+
     @staticmethod
     def _not_taken(call: _Call) -> None:
         """Nothing is reasoned behind a request that failed, and none is given up for it."""
@@ -2398,6 +2429,8 @@ class Live:
             call.marked, call.outgoing = marked, outgoing
             self._lifetime_refused(conversation)
         return again
+
+    # -- turns ---------------------------------------------------------------
 
     def _catch_up(self, conversation, chains, turns, now, scan) -> None:
         """Bring a conversation's state up to the turns a request shows as answered."""
@@ -2529,6 +2562,7 @@ class Live:
 
     @staticmethod
     def _went(conversation, turn) -> None:
+        """Keep what an agent's plan took out of view, and what goes first with its next cut."""
         if conversation.agentic:
             conversation.went += turn.plan.decision["went"]
             conversation.holds = turn.plan.decision["holds"]
@@ -2601,6 +2635,8 @@ class Live:
         for k, segment in enumerate(turns, 1):
             self._heard(conversation, k, segment.question, segment.retrievals)
             self._quotes(conversation).said(segment.answer)
+
+    # -- the policy applied to a request -------------------------------------
 
     def _stand_down(self, conversation, number, now) -> None:
         """Stop applying the policy to a conversation. It is still recorded."""
@@ -2898,6 +2934,10 @@ class Live:
         return listing
 
     def _note_refused(self, call: _Call) -> None:
+        """A request with a note in it was refused: a request with its schema is asked apart from now on.
+
+        Three such refusals with no note taken between them switch notes off.
+        """
         schema = call.dialect.schema(call.body)
         if schema is not None:
             self._bad_schemas.add(_digest(schema))
@@ -2973,7 +3013,8 @@ class Live:
                 self._reasoned(call, reply)
                 if written:
                     break
-            # A reply asked for a note that says nothing is asked again without the note first.
+            # A reply that was asked for a note and says nothing is first asked again without the
+            # note, further down.
             if (
                 not written
                 and self._changed(call)
@@ -3298,6 +3339,8 @@ class Live:
             return told
         return [{"type": asked.dialect.text_block, "text": told}, *pictures]
 
+    # -- a call answered, a turn closed --------------------------------------
+
     def _after(self, call: _Call, text: str, calls, reasons: bool = False) -> None:
         """A reply has been read: the turn goes on with tool calls, or ends with this answer."""
         conversation, pending = call.conversation, call.pending
@@ -3586,6 +3629,7 @@ class Live:
 
     @staticmethod
     def _may_ping(conversation) -> bool:
+        """Whether a conversation stands where a ping can be sent. Its session says when one is due."""
         pending = conversation.pending
         return (
             conversation.session is not None
@@ -3628,6 +3672,7 @@ class Live:
         return sent
 
     def _ping(self, conversation, now) -> int:
+        """Send a conversation's ping where one is due at `now`. Returns how many went out."""
         session = conversation.session
         if not self._may_ping(conversation):
             return 0

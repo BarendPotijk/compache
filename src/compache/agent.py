@@ -12,7 +12,8 @@ the newest rounds always go out in full, older ones as a notice once that pays.
   - While a tool runs or a user is away, a ping keeps the cache if that costs
     less than losing it.
   - What opens every request, the instructions and the tools, may be cached for
-    longer than the conversation behind it: that stays the same for a day.
+    longer than the conversation behind it, since it stays the same from one
+    conversation to the next.
 
 How many rounds, how large, how many pings and which cache lifetimes is fitted
 on recorded conversations. `Flow` holds what a conversation sends and what the
@@ -73,6 +74,7 @@ _LEAST_KNOWN = 200
 _LONGEST = 100
 # How far the provider's count of a text is taken to be from four bytes a token, at most.
 _MOST_OFF = 4.0
+# The grid the fit prices: rounds kept in full, ratios, and ping caps.
 _ROUNDS = (3, 5, 8, 12, 20, 30)
 _RATIOS = (0.5, 1.0, 1.5, 2.0, 3.0, None)
 _TOOL_PINGS = (0, 1, 3, 8, 11)
@@ -81,7 +83,11 @@ _USER_PINGS = (0, 1, 3)
 
 @dataclass(frozen=True)
 class AgentRecipe:
-    """What an agent's conversation keeps. None keeps everything, or never cuts a live cache."""
+    """What an agent's conversation keeps.
+
+    `rounds` None keeps every tool result. `ratio` None cuts while the cache is
+    alive only where that is cheaper in the very call, or the request would not fit.
+    """
 
     # Newest rounds of tool results that always go out in full.
     rounds: int | None = None
@@ -327,6 +333,7 @@ class Flow:
         return [i for i in self.reasons if i > first and i not in goes]
 
     def _pays(self, at: float, before: int, lost: list[int]) -> bool:
+        """Whether a cut with `before` tokens ahead of it, taking the reasoning `lost` along, pays now."""
         spec, freed = self.spec, self.freed
         if self.size > self.cap:
             return True
@@ -416,6 +423,7 @@ class Flow:
         return _charge(self.spec, self.size, shared, output)
 
     def sent(self, at: float, cached: int | None = None) -> None:
+        """A request went out at `at`. The provider now caches `cached` tokens of it, or all of it."""
         self.cached = self.size if cached is None else cached
         self.at = at
 
@@ -478,7 +486,7 @@ def calls_of(thread, spec: ModelSpec, header_tokens: int = 0) -> Talk:
 
     Where the provider's count of a request is on record, what had joined since
     the one before it is taken to hold what the count grew by. Elsewhere sizes
-    are off by as much as they were there.
+    are scaled by how far off the counted ones were.
     """
     calls = Talk()
     calls.task_id = thread.task_id
@@ -659,7 +667,7 @@ def simulate(
 
 
 def _wanted(threads, labels) -> dict:
-    """The earlier results that labelled turns needed, by thread and turn. Turns nobody could tell of are left out."""
+    """The earlier results that labelled turns needed, by thread and turn. Unassessable turns are left out."""
     by_id = {t.thread_id: t for t in threads}
     owner = {r.run_id: t for t in threads for r in t.runs}
     wanted: dict = {}
@@ -1120,6 +1128,7 @@ class AgentEngine:
             self._turn = before
             self.follows(tried)
         else:
+            # The snapshot must not hold the one before it, or each turn would keep every earlier one.
             self._turn = None
             self._turn = (run_id, self.copy())
 
@@ -1137,6 +1146,7 @@ class AgentEngine:
     # -- a request -------------------------------------------------------------
 
     def _arrived(self, parts) -> None:
+        """Take in the parts not seen before. A tool result among them opens a new round."""
         fresh = [p for p in parts if p.part_id not in self._known]
         if any(p.kind == "retrieval" for p in fresh):
             self.flow.rounds += 1
@@ -1155,7 +1165,7 @@ class AgentEngine:
 
     @property
     def left_more(self) -> int:
-        """What pictures and the like that are out of view were counted as."""
+        """Tokens counted for out-of-view results with pictures and the like, beyond their text."""
         sizes = self.flow.sizes
         gone = (n for n in self._pictures if self.flow.gone(n))
         return sum(max(0, sizes[n] - self._pictures[n]) for n in gone)
@@ -1196,6 +1206,7 @@ class AgentEngine:
         return AgentPlan(request, self._last_view, decision)
 
     def prepare(self, request, *, started_at, system_prompt, tools, **_) -> AgentPlan:
+        """Plan the first request of a turn: end the turn before, take in its parts and decide."""
         self._begins(request.run_id)
         if not self._known:
             header = f"{system_prompt or ''}{json.dumps(tools) if tools else ''}"
@@ -1240,7 +1251,10 @@ class AgentEngine:
     # -- its reasoning -----------------------------------------------------------
 
     def thought(self, place, tokens: int) -> None:
-        """Reasoning of a reply's joined the conversation, in the message at that place."""
+        """Reasoning of a reply has joined the conversation, in the message at `place`.
+
+        It is left out where the provider is known not to count it.
+        """
         name = ("thought", place)
         if (
             tokens > 0
@@ -1414,6 +1428,7 @@ class AgentEngine:
         return self._due[0] if self._due else None
 
     def ping_view(self, *, run_id, at):
+        """What a ping at `at` sends: the last request's view. None when none is due or it is too late."""
         if not self._due or at < self._due[0]:
             return None
         if at >= self.flow.at + self.spec.cache_ttl_seconds:

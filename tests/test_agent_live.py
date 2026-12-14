@@ -1,4 +1,8 @@
-"""The agent's policy in the request path: loops of calls on every API compache speaks."""
+"""The agent's policy in the request path: loops of calls on every API compache speaks.
+
+Its harness, `Agent` with the four API shapes, `worker`, `policy` and `result`, is imported by
+other test modules.
+"""
 
 from __future__ import annotations
 
@@ -335,7 +339,10 @@ class Agent:
 
 
 def worker(count, extra=None):
-    """A model that reads `count` files one by one and then is done. `extra(request, n)` may say otherwise."""
+    """A model that reads `count` files one by one and then is done.
+
+    `extra(request, seen)`, given how many results the request holds, may return a reply of its own.
+    """
 
     def script(request):
         seen = sum(
@@ -381,8 +388,8 @@ class LoopTests(unittest.TestCase):
                     self.assertEqual(live.stats["passed_through"], 0)
 
     def test_the_first_notice_says_what_they_all_are_and_stays_as_it_is(self):
-        # Live, a model took a notice for what the tool had returned, and what it had written from
-        # the result for made up.
+        # In a live run a model read a notice as the tool's own output, and took what it had written
+        # from the cleared result as made up. So the first notice explains what notices are.
         for shape in SHAPES:
             with self.subTest(shape=shape.__name__):
                 model = FakeModel(worker(9))
@@ -769,7 +776,7 @@ def reasoning(count, tokens=200):
 
 
 class OldClaude(Claude):
-    """One that takes its reasoning back whatever has changed ahead of it."""
+    """Claude before 5.1, which takes its reasoning back whatever has changed ahead of it."""
 
     model = "claude-opus-5"
 
@@ -972,7 +979,7 @@ class BoundReasoningTests(unittest.TestCase):
         self.check(app, model)
 
     def test_reasoning_of_the_turn_that_goes_on_is_worth_keeping(self):
-        """Little that is old does not cost the model what it has in mind, though the cache is gone."""
+        """Where little would be cleared, an expired cache is no reason to cut and lose the turn's reasoning."""
         clock = Clock()
         model = FakeModel(clock=lambda: clock.at, binds="error")
         live = compache.Live(policy(2, None, spec=self.SPEC), clock=clock)
@@ -1004,7 +1011,7 @@ class BoundReasoningTests(unittest.TestCase):
         self.check(app, model)
 
     def test_a_policy_that_is_refused(self):
-        """What was reasoned under the policy does not go back as the application wrote it."""
+        """Once the policy's request is refused, the application's goes out without the reasoning made behind the policy's."""
         for stream in (False, True):
             with self.subTest(stream=stream):
                 app, model = self.play(6, stream=stream)
@@ -1024,7 +1031,7 @@ class BoundReasoningTests(unittest.TestCase):
                 self.more(app, 3)
 
     def working(self, size=100):
-        """An agent that goes on reading, and a model that `what` can make do something else once."""
+        """An agent that goes on reading. Each function put in `what` answers one request in the model's place."""
         what: list = []
 
         def script(request):
@@ -1092,7 +1099,8 @@ class BoundReasoningTests(unittest.TestCase):
             app.call()
             clock.at += 3600
         self.assertEqual(live.stats["policy_refused"], 1)
-        # A turn's call was made by nobody here. Its answer is every second reply.
+        # Each turn's tool call is written here, without reasoning. The model's answer, every second
+        # reply, has it, and five answers stand ahead of the last request.
         self.assertEqual(len(self.held(model.bodies[-1])), 5)
 
     def test_a_refusal_costs_no_reasoning(self):
@@ -1191,7 +1199,7 @@ class BoundReasoningTests(unittest.TestCase):
                 app.shape.model = "claude-sonnet-5-5"
                 self.more(app, 2)
                 self.assertFalse(noticed(model.bodies[-1]))
-                # Which does not make it the first one's way.
+                # Back on the first model, its policy applies again.
                 app.shape.model = "claude-haiku-5-5"
                 self.more(app, 1)
                 self.assertTrue(noticed(model.bodies[-1]))
@@ -1579,7 +1587,7 @@ class AgainTests(unittest.TestCase):
         self.assertEqual(conversation.session._engine.flow.longer, 0)
 
     def test_there_has_to_be_room_for_what_stays_longer(self):
-        """And a request that is billed dearer for its size is none to grow into."""
+        """A request past the size at which input is billed dearer counts as no room either."""
         dearer = {"long_input_factor": 5.0, "long_output_factor": 5.0}
         dearer["schema_version"] = "compache-model-spec-v2"
         for spec in (
@@ -1876,7 +1884,8 @@ class ToolPingTests(unittest.TestCase):
     def prompts(self, shape, kept=None, count=3, stream=False):
         """Prompts whose second tool runs for five minutes, with 400 seconds between them.
 
-        Returns the pings that went out while each tool ran and after each answer, and the `Live`.
+        Returns the pings that went out while each tool ran and after each answer, the `Live` and
+        the model.
         """
         clock = Clock()
         model = FakeModel(worker(1_000), clock=lambda: clock.at)
@@ -1971,7 +1980,8 @@ class ToolPingTests(unittest.TestCase):
             tool, user, live, _ = self.prompts(Timed)
         # While a prompt is worked on its requests begin as the one before, and a tool's wait is kept.
         self.assertEqual(tool, [1, 1, 1])
-        # After its first answer nothing had shown how it returns.
+        # After the first answer no return had yet shown that the instructions change, so its ping
+        # went out.
         self.assertEqual(user, [1, 0, 0])
         self.assertEqual(live.stats["pings_held"], 2)
         self.assertEqual(len(logged.output), 1)

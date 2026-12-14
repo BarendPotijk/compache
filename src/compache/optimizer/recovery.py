@@ -1,4 +1,4 @@
-"""Model-facing recovery from the canonical history of one authorized request."""
+"""The reopen tool: its definition for the model, and the answer to a call of it."""
 
 import re
 from collections.abc import Set
@@ -103,8 +103,8 @@ def _find_sources(parts, reference, search=("retrieval",)):
     named = [(p, 0) for p in retrieved if reference in (p.document_id, p.chunk_id)]
     if named:
         return named
-    # The kinds are searched in the order given: a match in the first is not
-    # outvoted by one in a later kind.
+    # Each way of matching tries the kinds in the order given, so its match in
+    # an earlier kind is not outvoted by one in a later kind.
     groups = [[p for p in parts if p.kind == kind] for kind in search]
     for find in (_find_phrase, _find_by_words):
         for group in groups:
@@ -176,16 +176,16 @@ def reopen(
     within: Set[str] = frozenset(),
     page: int = _TEXT_PAGE,
 ) -> dict:
-    """Resolve a model call against earlier exposed parts of this request.
+    """Answer a reopen call from the earlier parts of `request`.
 
-    Pass the host's archived canonical part IDs to restrict recovery further.
-    `within` names parts of the run being answered that can be fetched too, as
-    an agent's long turn has, and `page` is how many characters one call reads.
-    A handle or part ID addresses any eligible source kind. Free-text lookup
-    searches original retrievals: for the phrase, then for most of its words.
-    `search` names other kinds to search after them, for a conversation that
-    keeps its sources in its questions. No projected summary or evaluation
-    labels are used. Character offsets index Python strings (Unicode code points).
+    `archived_ids`, if given, limits it to those parts. `within` names parts of
+    the run being answered that can be fetched too, as an agent's long turn has,
+    and `page` is how many characters one call reads. A handle or part ID
+    addresses a part of any kind. Free text is looked up as a phrase in each
+    kind `search` names, in order, then by most of its words in each. Name more
+    kinds than retrievals for a conversation that keeps its sources in its
+    questions. No projected summary or evaluation labels are used. Character
+    offsets index Python strings (Unicode code points).
     """
     if not isinstance(arguments, dict) or set(arguments) - {"reference", "offset"}:
         raise ContractError("reopen accepts only reference and optional offset")

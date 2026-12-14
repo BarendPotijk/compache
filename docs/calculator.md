@@ -1,6 +1,6 @@
 # Calculator
 
-The [calculator](https://barendpotijk.github.io/compache/) estimates cost per 1,000 user turns for Compache and one baseline you choose. It runs in the browser from `site/`, with no keys and no provider requests.
+The [calculator](https://barendpotijk.github.io/compache/) estimates cost per 1,000 user turns for compache and one baseline you choose. It runs in the browser from `site/`, with no keys and no provider requests.
 
 ## What it needs, and the easiest way to give it
 
@@ -10,13 +10,13 @@ The [calculator](https://barendpotijk.github.io/compache/) estimates cost per 1,
 | What you do today | OpenClaw is the default baseline. Choose another preset in **Baseline**, edit the rules under *Your app today*, or enter what you pay per 1,000 turns |
 | Model and prices | A preset, or your own prices |
 
-A file is read in the browser and sent nowhere. A chat log is measured as `compache profile` measures it, with the observed distributions instead of a fitted curve.
+A file is read in the browser and sent nowhere. A chat log is measured as `compache profile` measures it, with the observed distributions instead of a fitted curve. This prints a link with the workload and the policy filled in:
 
 ```sh
 compache profile threads.jsonl --labels labels.jsonl --model claude-sonnet-5-5 --policy policy.json
 ```
 
-prints a link with the workload and the policy filled in. `compache fit` also writes the measured workload into `policy.json`, so that file alone is enough.
+`compache fit` also writes the measured workload into `policy.json`, so that file alone is enough.
 
 ## Share it
 
@@ -30,7 +30,7 @@ https://barendpotijk.github.io/compache/#v=8&model=haiku&start=documents&gapMedi
 
 | Part | Shows |
 |---|---|
-| Cost per 1,000 turns | Two bars show Compache and the selected baseline for the same workload. The headline saving is relative to that baseline |
+| Cost per 1,000 turns | Two bars show compache and the selected baseline for the same workload. The headline saving is relative to that baseline |
 | The policy | What stays of questions, answers and retrieved text, over where later turns need it. The one fitted here, the one in your `policy.json`, or your own: drag a window to price it. Every candidate, by cost and needed text in view |
 | One conversation | What each turn sends, when the cache expired, what was trimmed, fetched back and pinged. Click a turn for the expected cost of both choices and of each number of pings |
 

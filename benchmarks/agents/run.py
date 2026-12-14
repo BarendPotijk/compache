@@ -5,7 +5,7 @@
     python run.py play --agent codex --tasks 1 2 3 --parts 4 --env .env
     python run.py report
 
-Every arm gets the same agent, the same task (tasks.py) and the same model. What each call
+Every arm gets the same agent, the same task (tasks.py, or swe.py with `--swe`) and the same model. What each call
 cost is read off the provider's bill on its way back, and the work is graded by hidden tests.
 
   none        the agent as it is, with its own caching
@@ -57,6 +57,7 @@ from compache.threads import canonical_usage  # noqa: E402
 from compache.transcripts import imported, pull  # noqa: E402
 
 ARMS = ("none", "compache", "learned", "headroom", "kompressor")
+# Kompressor 1.6.1's packaged settings, with an upstream for each of the two APIs the agents use.
 KOMPRESSOR = """
 [server]
 listen = "127.0.0.1:{port}"
@@ -112,7 +113,7 @@ def secret(args) -> str:
 
 
 class Bill:
-    """What a run's calls cost, and whether there is money left for more."""
+    """What the calls of one `play` command have cost, across all its runs, against its budget."""
 
     def __init__(self, budget: float):
         self.budget, self.spent, self.lock = budget, 0.0, threading.Lock()
@@ -123,7 +124,9 @@ class Bill:
 
 
 def provider(key: str, bill: Bill, log: Path) -> ThreadingHTTPServer:
-    """The provider as the last tool on the way sees it: puts the key in and reads the bill."""
+    """A local server in front of OpenRouter that puts the key in and reads the bill.
+
+    It logs each call's status, usage and cost to `log`, and answers 402 once the budget is spent."""
     context = ssl.create_default_context()
     if not context.get_ca_certs():
         context.load_verify_locations("/etc/ssl/cert.pem")
@@ -293,7 +296,7 @@ def free_port() -> int:
 
 
 def process(command: list[str], port: int, folder: Path, env: dict):
-    """A tool that runs on its own, once it listens."""
+    """Start a tool in a process group of its own, and return it once `port` takes connections."""
     log = folder / "tool.log"
     running = subprocess.Popen(
         command,
@@ -314,7 +317,7 @@ def process(command: list[str], port: int, folder: Path, env: dict):
 
 
 def learn_from(args, which: str, learner: Learner) -> None:
-    """Fit on the sessions that the agent kept of other tasks, with nothing in between."""
+    """Fit `learner` on the sessions the agent kept in the `none` arm's runs of other tasks."""
     kept = {"claude": ".claude/projects", "codex": ".codex/sessions"}[args.agent]
     for folder in sorted((Path(args.past or args.work) / "runs").iterdir()):
         sessions = folder / "home" / kept
@@ -371,6 +374,7 @@ class Between:
             self.base = f"http://127.0.0.1:{port}"
 
     def end(self) -> dict:
+        """Stop it. For compache's arms, return its stats, its estimate without it, and the recipes."""
         if self.process is not None:
             try:
                 os.killpg(self.process.pid, signal.SIGTERM)
@@ -454,7 +458,7 @@ RANDOM = (
 
 
 def inside(folder: Path) -> list[int]:
-    """The processes that work in a folder."""
+    """The PIDs of the processes whose working directory is in `folder`."""
     if Path("/proc/self/cwd").exists():
         said = [(p.name, _link(p / "cwd")) for p in Path("/proc").glob("[0-9]*")]
         return [int(pid) for pid, at in said if Path(at).is_relative_to(folder)]
@@ -481,7 +485,7 @@ def _link(path: Path) -> str:
 
 
 def sweep(folder: Path, over: int = 0, but: int = 0) -> None:
-    """End what works in a folder: all of it, or what holds more than so many megabytes.
+    """Kill the processes working in `folder`, except `but`: all, or with `over`, those above `over` MB.
 
     An agent's test runs outlive it, for hours and with gigabytes."""
     pids = [pid for pid in inside(folder) if pid != but]
@@ -500,7 +504,9 @@ def sweep(folder: Path, over: int = 0, but: int = 0) -> None:
 
 
 def wait(running, folder: Path, limit: float, over: int):
-    """How an agent's prompt ended. Nothing that it starts may grow without end."""
+    """Wait up to `limit` seconds for an agent's prompt, killing what it starts above `over` MB.
+
+    Returns its exit code, or "timeout" once its process group is killed."""
     until = time.time() + limit
     while time.time() < until:
         try:
@@ -549,6 +555,7 @@ class Repository:
 
 
 def task_of(args, name: str):
+    """The task a name stands for: with `--swe` an issue, a session or a day, else a seed."""
     if args.swe:
         kind = swe.Day if args.day else swe.Session if args.session else swe.Issue
         return kind(Path(args.swe), name)
@@ -556,6 +563,7 @@ def task_of(args, name: str):
 
 
 def play_one(args, arm: str, which: str, repeat: int, key: str, bill: Bill) -> dict:
+    """Play one task through one arm, grade it, and add the result to `results.jsonl`."""
     work, asked = Path(args.work).resolve(), task_of(args, which)
     name = f"{args.agent}-{arm}-{which}-{repeat}" + (
         f"-p{args.parts}" if args.parts > 1 else ""
@@ -678,7 +686,7 @@ def play(args):
             if r["agent"] == args.agent and r["parts"] == args.parts:
                 done.add((r["arm"], r["task"], r["repeat"]))
     jobs = [job for job in jobs if job not in done]
-    # The arms of one task run one after the other, in an order that changes, so none is always first.
+    # In an order shuffled with a fixed seed, so that no arm is always first.
     random.Random(7).shuffle(jobs)
     with ThreadPoolExecutor(args.workers) as pool:
         for made in [pool.submit(play_one, args, *job, key, bill) for job in jobs]:

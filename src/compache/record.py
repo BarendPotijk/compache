@@ -225,7 +225,7 @@ def is_record(source: Any) -> bool:
 
 
 def _read(file: Path, last: int | None = None) -> tuple[list[dict], int]:
-    """The rows of a file, or of its last so many bytes, and how many lines of it are none."""
+    """The rows of a file, or of its last `last` bytes, and how many of its lines are not JSON."""
     rows: list[dict] = []
     others = 0
     if not file.is_file():

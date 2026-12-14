@@ -39,7 +39,12 @@ def view(name, size, shared, common, **extra):
 
 
 def cohort(returns, stops=0, *, next_outcomes=None, horizon=1000):
-    """Each synthetic training thread is followed throughout the idle horizon."""
+    """Demand fitted on `len(returns) + stops` threads, each followed through the whole idle horizon.
+
+    A thread in `returns` comes back once, as (idle seconds, tokens its first run added, tokens the
+    return adds), with a fourth item in a v3 profile: the share of the prefix the return can read.
+    The `stops` threads never come back.
+    """
     n = len(returns) + stops
     rows = {
         "1": {
@@ -74,6 +79,8 @@ class DistributionPlannerTests(unittest.TestCase):
         self.views = [view("keep", 1000, 1000, 1000), view("cut", 200, 100, 100)]
 
     def test_upfront_premium_is_worthwhile_over_multiple_requests(self):
+        # Warm, keeping reads 1,000 for 100. Cutting reads the 100 it shares and writes 100: 110,
+        # and on the next request reads 200 for 20.
         demand = cohort([(10, 0, 0)])
         short = plan_distribution(
             demand, SPEC, run_index=1, candidates=self.views, warm=True, lookahead=1
@@ -102,6 +109,8 @@ class DistributionPlannerTests(unittest.TestCase):
         self.assertEqual(cold["action"], "cut")
 
     def test_timer_decision_integrates_idle_exits_without_foresight(self):
+        # A ping costs 100 whether or not the user returns, and saves 900 on a return: worth it
+        # when one in two return, not when one in ten do.
         for stops, expected, selected in (
             (1, {0: 500, 1: 150}, 1),
             (9, {0: 100, 1: 110}, 0),

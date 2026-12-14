@@ -1,13 +1,8 @@
 """Apply a fitted policy turn by turn.
 
-Fit first, from the repository root:
-
-    compache fit examples/quickstart/threads.jsonl.gz \
-        --labels examples/quickstart/labels.jsonl --model claude-sonnet-5-5
-
-Then run this file. It replays one recorded conversation as if it were live, so
-it needs no provider key: where it takes the recorded answer, your application
-sends `turn.messages` to the model.
+Run from the repository root after 'compache demo -o policy.json'. It replays one
+recorded conversation as if it were live, so it needs no provider key: where it
+takes the recorded answer, your application sends `turn.messages` to the model.
 """
 
 from datetime import datetime

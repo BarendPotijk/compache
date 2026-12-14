@@ -166,6 +166,8 @@ def _spoken(messages: Any) -> Any:
 
 
 def _genai(attributes: dict) -> dict:
+    """The type of row and what it holds, from a span in the GenAI conventions (`gen_ai.*`)."""
+
     def count(*names: str) -> Any:
         return _first(attributes, *("gen_ai.usage." + name for name in names))
 
@@ -249,6 +251,7 @@ def _flat_message(item: dict) -> dict:
 
 
 def _openinference(attributes: dict) -> dict:
+    """The type of row and what it holds, from a span in OpenInference (`llm.*`, `retrieval.*`)."""
     kind = attributes.get("openinference.span.kind")
     sent, said = attributes.get("input.value"), attributes.get("output.value")
     if kind == "LLM":

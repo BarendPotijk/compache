@@ -114,6 +114,6 @@ python benchmarks/live/run.py report --work runs --figure docs/assets/data/live.
 python scripts/figures.py live
 ```
 
-The key is read from `OPENROUTER_API_KEY`, or from the file given with `--env`. Every command stops before it bills more than `--budget`. Billed through OpenRouter, `check` cost $0.02, `learn` $0.52, and `apply` $1.75 plus some $0.35 for grading, in about an hour. `docchat-mixed` is a DocChat build made with `--clock mixed`.
+The key is read from `OPENROUTER_API_KEY`, or from the file given with `--env`. As it plays, a command adds up what the records in `--work` say every command so far was billed, and stops past `--budget`. Billed through OpenRouter, `check` cost $0.02, `learn` $0.52, and `apply` $1.75 plus some $0.35 for grading, in about an hour. `docchat-mixed` is a DocChat build made with `--clock mixed`.
 
 Not run here: the OpenClaw and Hermes settings, which come from their documentation, and Gemini's own API, which OpenRouter does not serve and which was checked against a local stand-in only.

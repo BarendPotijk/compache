@@ -41,6 +41,7 @@ def _wire(value):
 
 
 def _tool_parts(tools, fragments):
+    """Each default tool's wire bytes, and whether the tools could be told apart."""
     if fragments is not None:
         if not isinstance(fragments, (tuple, list)) or any(
             not isinstance(v, (bytes, str)) for v in fragments
@@ -78,6 +79,12 @@ def _common(left, right):
 
 @dataclass(frozen=True)
 class SharedPrefix:
+    """A measured header and the fingerprints a catalog matches it by.
+
+    It counts the tokens of the system prompt, the default tools and the dynamic
+    tools that follow them.
+    """
+
     wire_bytes: int
     system_tokens: int
     default_tool_tokens: int
@@ -110,6 +117,8 @@ class SharedPrefix:
 
 @dataclass(frozen=True)
 class SharedReuse:
+    """What a lookup found: the static header tokens a request can read, and from whom."""
+
     eligible_tokens: int
     system_tokens: int
     default_tool_tokens: int
@@ -325,7 +334,11 @@ class SharedPrefixCatalog:
         ttl_seconds=None,
         successful=True,
     ):
-        """Register only successful, cache-eligible requests. Read counters are aggregate."""
+        """Record a successful, cache-eligible request for lookups; return whether it was.
+
+        `cached_input_tokens` is checked but not used: a read counter covers the
+        whole request and cannot say how much of the header was read.
+        """
         ttl, total = self._limits(prefix, at, ttl_seconds, request_tokens)
         if type(successful) is not bool:
             raise ContractError("successful must be a boolean")
@@ -382,7 +395,10 @@ class SharedPrefixCatalog:
         ttl_seconds=None,
         same_thread_upper_bound=None,
     ):
-        """Bound static overlap by both requests and round to cache blocks.
+        """The static header tokens a request at `at` can read from a recorded one.
+
+        The longest match is bounded by both requests' sizes and rounded down to
+        cache blocks.
 
         A host-verified upper bound on a thread's own matching prefix applies
         to that publisher only. Other threads in the namespace can have an

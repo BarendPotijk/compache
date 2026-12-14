@@ -1,4 +1,4 @@
-"""Compare a tool-aware fit to the same pooled fitter on unseen complete tasks, offline."""
+"""Compare a policy fitted by tool with one fitted without tool names, on held-out tasks, offline."""
 
 import json
 from pathlib import Path
@@ -7,6 +7,7 @@ import compache
 
 
 def compare():
+    """Fit both on train.jsonl, replay both on heldout.jsonl, and return each one's recipe and costs."""
     here = Path(__file__).parent
     train = [
         json.loads(line) for line in (here / "train.jsonl").read_text().splitlines()
@@ -15,6 +16,8 @@ def compare():
     model = "claude-sonnet-5-5"
     # Fix the lifetime to five minutes in both arms to isolate tool-boundary decisions.
     fitted = compache.fit(train, model=model, lifetimes=[])
+    # The pooled arm fits the same rows with their tool names taken out. `named` keeps each
+    # tool group's names for the report.
     named = {}
     for row in train:
         for step in row["runs"][0]["steps"]:

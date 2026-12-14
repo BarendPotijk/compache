@@ -44,7 +44,7 @@ Claude Haiku 5.5 in Claude Code and GPT-6 Luna in Codex, billed through OpenRout
 | Sleev | Compresses a coding agent's session with model calls of its own. Closed | Not found | A rule it does not publish | Read |
 | Hermes, pi | Built into the agent. Hermes prunes old output on a cold cache | Both keep the cache warm themselves | No | Read |
 
-Read from their source and documentation on 2026-11-25. Nobody else read fits what to leave out on recorded traffic, or sits inside the SDK's HTTP client.
+Read from their source and documentation on 2026-11-25. None of the other tools read fits what to leave out to recorded traffic, or sits inside the SDK's HTTP client.
 
 ## caching.ai
 

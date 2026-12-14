@@ -113,8 +113,8 @@ class FitTests(unittest.TestCase):
         self.assertEqual(compache.Policy(legacy).min_retention, 0.8)
 
     def test_threads_read_minutes_after_they_ended_fit_too(self):
-        # Read off a trace store the same day, nobody can have been seen to stay away for a day:
-        # the threads are taken to be over then, as those of a record are.
+        # A read time stored less than a day after every thread ended is passed over: nobody can yet
+        # have been seen to stay away for a day, so the threads are taken to be over, as a record's are.
         sample = threads()
         ended = max(seconds(t.runs[-1].ended_at) for t in sample)
 
@@ -134,7 +134,7 @@ class FitTests(unittest.TestCase):
             soon = fit()
         self.assertEqual(soon.recipe, fit().recipe)
         self.assertEqual(soon.summary, fit().summary)
-        # What somebody says themselves holds, and a read that is long after counts.
+        # An `observed_until` passed in is used as given, and a read time a day or more later is used.
         at = datetime.fromtimestamp(ended + 60, timezone.utc).isoformat()
         with self.assertRaisesRegex(ContractError, "fully observed"):
             fit(observed_until=at)
@@ -393,7 +393,7 @@ class ReplayTests(unittest.TestCase):
             sample, [r for t in sample for r in labels_for(t)], model=SPEC
         )
         held = thread(tid="held", n=32, gap=3600, body_size=2500)
-        # Narrow the deployment window so the baseline fills it during the replay.
+        # Narrow the context window so the baseline fills it during the replay.
         from dataclasses import replace
 
         policy.artifact["model_spec"] = replace(SPEC, context_tokens=12_000).to_dict()

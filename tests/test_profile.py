@@ -173,7 +173,7 @@ class MeasureTests(unittest.TestCase):
         self.assertIsNone(trimmed["cache_read_when_live"])
         whole = measure(load_threads(rows(1.0), model=spec.model_id), spec)
         self.assertGreater(whole["history_resent"], 0.95)
-        # Archiving a turn's retrieved text leaves one 22-token notice for each part.
+        # Archiving a turn's retrieved text leaves a notice of 28 tokens for each part.
         self.assertEqual(scenario(rows(1.0))["archivedTokens"], 28)
         self.assertEqual(scenario(rows(1.0, pieces=4))["archivedTokens"], 112)
 

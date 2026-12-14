@@ -88,9 +88,10 @@ def _fit_length(lengths) -> dict:
     """Thread length two ways, and which describes these threads better.
 
     A lognormal has a median and a 95th percentile. The other law gives the
-    chance of another turn after turn n: it starts at `first`, tends to `long`
-    and is halfway `half_turn` turns after the first. Real traffic usually has many one-turn
-    threads and long threads that keep going, which only the second can show.
+    chance of another turn after turn n: it starts at `after_first`, tends to
+    `in_long_threads` and is halfway `half_turn` turns after the first. Real
+    traffic usually has many one-turn threads and long threads that keep going,
+    which only the second can show.
     """
     median, p95 = _quantile(lengths, 0.5), _quantile(lengths, 0.95)
     top = max(lengths)
@@ -162,8 +163,8 @@ def _log_density(value, mean, sigma):
 def _long_breaks(logs):
     """Two kinds of return, if the delays clearly hold two: the usual one and a long break.
 
-    Returns the chance each delay is a break, or None when one lognormal
-    describes them about as well.
+    Returns the chance each delay is a break, the share of breaks and their
+    median in minutes, or None when one lognormal describes them about as well.
     """
     count = len(logs)
     if count < 40:
@@ -296,9 +297,10 @@ def _fit_delay(delays) -> dict:
 def history_resent(threads, spec) -> float | None:
     """The share of the conversation so far that a request carried, where usage says.
 
-    Near one for an app that resends its whole history. Lower when the app
-    already leaves earlier text out, and then keeping everything is more than
-    it pays today.
+    The median over turns after the first that report usage, or None with fewer
+    than five. Near one for an app that resends its whole history. Lower when
+    the app already leaves earlier text out, and then keeping everything is more
+    than it pays today.
     """
     shares = []
     for thread in threads:
@@ -605,12 +607,14 @@ def profile(
 ) -> dict:
     """A workload profile of `threads`, with a link that opens the calculator filled in.
 
-    Everything the fit reads by turn position has a number here: the chance of
-    another turn, the return delay and long breaks, how long answers take and
-    how many model calls a turn makes. The dependency numbers come from the
-    labels: for each labelled turn the alternative whose evidence lies nearest.
-    Without labels the calculator keeps its own defaults for what later turns
-    need, and the profile says so.
+    `threads`, `labels`, `model`, `system_prompt` and `tools` take what `fit`
+    takes. `policy`, a `Policy` or a path to one, adds its decision to the
+    link; it has to be a chat policy for the same model. Returns a dict:
+    `measured` holds the numbers, `calculator` the settings they become, `link`
+    the URL and `notes` the caveats in sentences, such as that without labels
+    the calculator keeps its own defaults for what later turns need. The
+    dependency numbers take, for each labelled turn, the alternative whose
+    evidence lies nearest.
     """
     if labels is None and is_record(threads):
         labels = load_record(threads)[1]

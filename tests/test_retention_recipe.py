@@ -199,7 +199,7 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(permissive["unlabeled_changed_runs"], 1)
         self.assertEqual(permissive["unknown_changed_requirements"], 0)
         self.assertTrue(permissive["eligible"])
-        # The original rule still rejects a recipe that changes any such turn.
+        # With max_unknown_change_rate=0, a recipe that changes any such turn is refused.
         strict = fit_recipe(
             [self.thread],
             rows[:-1],

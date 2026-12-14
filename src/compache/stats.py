@@ -23,7 +23,7 @@ from .optimizer.distribution import _charge
 __all__ = ["line", "lines", "savings"]
 
 _COUNTED = ("answer", "reopen", "retry", "ping", "note")
-# The lifetime of the entries that a provider counts apart.
+# The lifetime of what a provider reports as written for an hour (`long_write`), where a row names none.
 _HOUR = 3600
 # How much more than its tokens a call may be billed before something else must have been.
 _MOST_OVER = 1.5

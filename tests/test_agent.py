@@ -295,7 +295,7 @@ class FitTests(unittest.TestCase):
         self.assertEqual((still["tool_pings"], still["user_pings"]), (0, 0))
 
     def test_a_longer_lifetime_is_chosen_where_it_pays(self):
-        # Coming back after a long time each step is what an hour's entries are for.
+        # Every tool runs for 25 minutes: past a five-minute cache, inside an hour's.
         hour = replace(SPEC, cache_ttl_seconds=3600, write_multiplier=2.0)
         rows = runs(6, quotes=0.0)
         for row in rows:

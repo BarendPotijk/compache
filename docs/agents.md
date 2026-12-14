@@ -47,12 +47,12 @@ If you want a coding agent to configure compache in an application, install the 
 | A tool returns | Its result goes out in full, and stays for as long as it is one of the newest |
 | Older results outweigh what follows them, or the request has reached a size that is billed dearer | They become a notice, which says that they were read in full and how to see them again. Rewriting what follows pays for itself in the next calls |
 | The cache has expired | They become a notice at once: everything has to be paid for again anyway |
-| What the model reasoned before | Goes with the results of its time. It is sent again with every call and takes as much room as they do. Claude only takes it back behind what it was made behind, so a cut takes all that stands behind it |
-| The model needs one after all | It calls `reopen`. The agent never sees the call, and what it fetched stays in view until it is old. Once it fetches the same again, or goes round with tools of its own for what it no longer sees, results stay twice as long in this conversation |
+| What the model reasoned before | Is cut together with the results of its round. It is sent again with every call and takes as much room as they do. Claude accepts earlier reasoning only where everything before it is unchanged, so a cut also removes all reasoning that follows it |
+| The model needs one after all | It calls `reopen`. The agent never sees the call, and what it fetched stays in view until it is old. Once it fetches the same result again, or runs its own tools again for what it no longer sees, results stay twice as long in this conversation |
 | A tool takes longer than the cache lives | If the policy schedules a ping, a short-output request refreshes the cached prefix, as long as the agent's requests begin as the one before them did |
 | Somebody is back after a break | Shared instructions and tools can still hit a longer-lived cache entry when the provider supports it and the policy selected that lifetime |
 
-How many rounds of results stay, when a cut pays, how many pings and which lifetimes are learned. A cut leaves a cache mark where the next one will begin, so the provider still reads what comes ahead of it.
+The fit learns how many rounds of results stay, when a cut pays, how many pings to send and which cache lifetimes to ask for. A cut leaves a cache mark where the next one will begin, so the provider still reads what comes ahead of it.
 
 ## How it learns
 
@@ -75,7 +75,7 @@ Use the same integration as the application that owns the model call:
 | Accepts a base URL | Start `compache proxy --learn compache-record` and [configure the harness](integrations.md#the-proxy). |
 | Builds prompts itself | Create a session per task, use `session.prepare` to start a turn, `session.replied` and `session.extend` for tool rounds, and `session.complete` for the final answer. [Session lifecycle](sessions.md) |
 
-To control when policies change, record with `record="compache-record"`, run `compache fit compache-record -o policy.json`, and give the resulting file to your integration. Tool loops can supply evidence of which results subsequent replies used. To inspect the starting agent policy, run `compache default --agent --model claude-sonnet-5-5`.
+To control when policies change, record with `record="compache-record"`, run `compache fit compache-record -o policy.json`, and give the resulting file to your integration. Tool loops can supply evidence of which results subsequent replies used. To see the starting agent policy, run `compache default --agent --model claude-sonnet-5-5`: it prints the policy and writes it to `policy.json`.
 
 ## One long-running task
 
@@ -95,9 +95,9 @@ turn = parent.extend(turn, [review_result])
 
 In the wrapper and proxy the timer is managed for you. In a host-managed loop, a due ping while a tool runs repeats the parent's last provider request with a minimal output limit. Keep its original tool definitions, message order and provider cache markers. Record the ping's own receipt with `parent.ping_sent(...)`. A resumed parent supersedes its pending timer. [Session lifecycle](sessions.md)
 
-The fitter uses the interval between a tool dispatching model call and the next call in the same context. It prices candidate ping caps on the training traces at the configured TTL. It also measures how many result rounds pass before a later call needs each tool's output. A frequently reused source can stay in full while intervening search results become reopenable notices. The fitted retention floor applies across dependency-bearing calls. Missing tool identities and sparsely observed batches use the pooled policy.
+The fitter uses the interval between a tool-dispatching model call and the next call in the same context. It prices candidate ping caps on the training traces at the configured TTL. It also measures how many result rounds pass before a later call needs each tool's output. A frequently reused source can stay in full while intervening search results become reopenable notices. The fitted retention floor applies across dependency-bearing calls. Missing tool identities and sparsely observed batches use the pooled policy.
 
-To look up a named tool in the fitted policy, use `policy.recipe.wait_cap(compache.tool_group(["delegate_review"]))`. For parallel tools, pass all dispatched names together.
+To read how many keep-warm pings the fitted policy allows while a tool runs, use `policy.recipe.wait_cap(compache.tool_group(["delegate_review"]))`. For parallel tools, pass all dispatched names together.
 
 For exported traces, use one `thread_id` per model history and the same optional `task_id` for the parent and its descendants. Split by whole task. Supply the dispatched names as `tool_names` on each model step in a simplified runs export. Tools dispatched together form one batch, regardless of order. Metadata recordings store a fingerprint of that batch. The planner uses the parent's actual resumption time, including joins across workers. [Synthetic traces and offline comparison](../benchmarks/agent_tasks/README.md)
 

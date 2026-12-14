@@ -1099,10 +1099,10 @@ SAID = {
 
 
 def hashed(path, body, ours=None, **more):
-    """A request as its provider's cache reads it.
+    """A request as its provider's cache reads it, by `wire.prefix`.
 
-    As an application wrote it, which goes out with a mark of ours where it takes one, unless
-    `ours` says whether one stands at its end.
+    `ours` says whether a cache mark of ours stands at its end. By default one does wherever
+    `with_cache_mark` would add it.
     """
     dialect = wire.dialect_for(path)
     if ours is None:

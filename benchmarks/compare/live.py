@@ -9,7 +9,7 @@ sends is recorded on its way to the provider:
 
   whole       the whole history, with the cache mark of the guide
   hour        the same, with a mark that asks for one hour
-  headroom    Headroom's compress() in process before every request, at its setting for documents
+  headroom    Headroom's compress() in process before every request, at target_ratio 0.5
   kompressor  OptScale Kompressor's proxy, with the settings its package ships for Claude
   compache    compache's proxy, under the policy that `benchmarks/live/run.py fit` wrote
   both        Headroom's compress() in process, and compache's proxy
@@ -309,7 +309,7 @@ def play(args):
 
 
 def unlike(first: dict, second: dict) -> tuple[int, int, float]:
-    """Turns only the one got right, only the other, and how likely a split as uneven is by chance."""
+    """Turns only `first` got right, turns only `second` got right, and the two-sided sign test's p."""
     both = first.keys() & second.keys()
     a = sum(first[k] and not second[k] for k in both)
     b = sum(second[k] and not first[k] for k in both)

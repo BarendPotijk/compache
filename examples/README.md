@@ -1,4 +1,4 @@
-# Run Compache locally
+# Run compache locally
 
 These examples use the sample conversations in this checkout. Start at the repository root with Python 3.11 or later. Installation may download packages. Once installed, every command below runs without a provider account or network connection.
 
@@ -29,7 +29,7 @@ Provider requests: 13 observed, 13 counted by Compache
 Answer: Ticket PKG-104 needs hinge H-772.
 ```
 
-The first message records the replacement hinge for ticket PKG-104. Ten inspections later, the user asks for the hinge number. The application still holds the first message, but the request reaching the model contains only an archive notice in its place. The scripted model calls `reopen("PKG-104")`. Compache sends the original text back in a tool result, and the model reads the answer from that text. This accounts for the thirteenth request. [Wrapped chatbot source](quickstart/wrapped_chatbot.py)
+The first message records the replacement hinge for ticket PKG-104. Ten inspections later, the user asks for the hinge number. The application still holds the first message, but the request reaching the model contains only an archive notice in its place. The scripted model calls `reopen("PKG-104")`. compache sends the original text back in a tool result, and the model reads the answer from that text. This accounts for the thirteenth request. [Wrapped chatbot source](quickstart/wrapped_chatbot.py)
 
 In your app, wrap the SDK client once, pass your conversation ID with `compache.thread`, and send your usual history. The example uses long inspection notes and a two-hour clock step to trigger a cut. The endpoint scripts tool use and returns synthetic usage. Pings are disabled. Measuring cache hits, billing or answer quality requires a real provider.
 

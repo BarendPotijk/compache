@@ -1,6 +1,6 @@
 # Integrations
 
-Choose the place where your application sends its **full conversation history**. Keep the original messages in your application so later requests can be prepared again and archived material can be recovered.
+Choose the place where your application sends its **full conversation history**. Keep the original messages in your application so later requests can be prepared again and archived material can be recovered. To fit on traces you already keep (Langfuse, MLflow, an OpenTelemetry export, Claude Code or Codex sessions), see [Get conversation traces](traces.md).
 
 ## Where the model calls leave
 
@@ -50,7 +50,7 @@ The same wrapper accepts provider-configured clients. Each row below is a fragme
 
 Use `AsyncOpenAI()` or `AsyncAnthropic()` with `await` inside the same ordinary `with compache.thread(...)` block. With Google use the wrapped client's `client.aio.models`. Streaming, parsing and tool definitions stay on the original SDK methods. Existing Azure OpenAI, Anthropic Vertex AI and Anthropic Foundry clients keep their provider configuration. Clients that sign each request over its body, such as `AnthropicAWS` and `AnthropicBedrockMantle`, pass unchanged. Anthropic's beta tool runner keeps its conversation at the provider by default: pass `thread=False` so that each request carries a history to trim.
 
-To **observe first**, use `compache.wrap(client, record="compache-record")`. To **learn and apply**, use `compache.wrap(client, learn="compache-record")`. An explicit `sample=0.1` enables extra model requests for notes on a sampled share of turns. Keep-warm requests can also incur provider charges when a policy enables them. Use `pings=False` on the wrapper to disable background pings. A ping goes out [only on a stable cache](how-it-works.md#in-the-request-path): where your latest request began as the one before it did. After a completed model request, check `client.compache.stats["calls"]` and `client.compache.tokens`. The `reopened` counter counts tool invocations, including searches that found no match.
+To **observe first**, use `compache.wrap(client, record="compache-record")`. To **learn and apply**, use `compache.wrap(client, learn="compache-record")`. With either, an explicit `sample=0.1` enables extra model requests for notes on a sampled share of turns. Keep-warm requests can also incur provider charges when a policy enables them. Use `pings=False` on the wrapper to disable background pings. A ping goes out [only on a stable cache](how-it-works.md#in-the-request-path): where your latest request began as the one before it did. After a completed model request, check `client.compache.stats["calls"]` and `client.compache.tokens`. The `reopened` counter counts tool invocations, including searches that found no match.
 
 An async client keeps its event loop free by doing compache's work on worker threads: each call in flight, and each stream being read, holds one thread from a pool of 2,048 until the provider has answered. An application that holds more than that open at once queues the rest.
 
@@ -150,23 +150,9 @@ Supply the conversation ID as `metadata={"session_id": conversation_id}`. For an
 
 ### Hermes
 
-```sh
-hermes plugins install BarendPotijk/compache/integrations/hermes
-compache default --agent --model claude-sonnet-5-5 -o ~/.hermes/compache.json        # or a policy fitted to your own sessions
-echo "COMPACHE_POLICY=$HOME/.hermes/compache.json" >> ~/.hermes/.env
-```
+Hermes 0.23 or later can run compache as its context engine: it chooses what each request holds, leaves the conversation Hermes keeps as it is, and gives the model a `reopen` tool for trimmed parts. [Install and configure the plugin](../integrations/hermes/README.md).
 
-```yaml
-# ~/.hermes/config.yaml
-context:
-  engine: compache
-prompt_caching:
-  cache_ttl: 5m        # or 1h, where the policy was fitted for one-hour entries
-```
-
-The engine chooses what each request holds and leaves the conversation Hermes keeps as it is. The model fetches a trimmed part back with a `reopen` tool. When a conversation outgrows the model, Hermes' own compressor does what it always did. Needs Hermes 0.23 or later.
-
-Hermes sends the requests, so the engine sends no keep-warm pings and asks no notes. For those, and to learn a policy from your own sessions, run Hermes through the proxy below. `COMPACHE_RECORD` keeps a record of what the engine sees, without labels.
+Hermes sends the requests, so the engine sends no keep-warm pings and asks no notes. For those, and to learn a policy from your own sessions, run Hermes through [the proxy](#the-proxy). `COMPACHE_RECORD` keeps a record of what the engine sees, without labels.
 
 ### The proxy
 
@@ -181,7 +167,7 @@ curl -fsS http://127.0.0.1:8787/compache/health
 curl -fsS http://127.0.0.1:8787/compache/stats
 ```
 
-Health returns `"status": "ok"`. A supported model call increments `calls`; a health probe alone leaves it unchanged. With several workers or functions, nothing has to be shared: a process that meets a conversation whose last turns went out elsewhere weighs how likely its cache still lives, from the fitted returns, as every other process does, so each sends what the others would have. Keep-warm pings need a process that stays up. Store records and learned policy files on a persistent volume. Per-process counters start again after restart.
+Health returns `"status": "ok"`. A supported model call increments `calls`; a health probe alone leaves it unchanged. The same counters are at `/compache/metrics` for Prometheus. Several workers or functions need nothing shared: a process that meets a conversation whose earlier turns went through another one estimates, from the fitted return times, how likely its cache is still alive, as every other process would, so each sends the request the others would have sent. Keep-warm pings need a process that stays up. Store records and learned policy files on a persistent volume. Per-process counters start again after restart.
 
 As a container that is always on, it learns in a volume: `docker build -t compache . && docker run -d --restart unless-stopped -p 127.0.0.1:8787:8787 -v compache:/data compache`. Arguments of its own replace that, such as `--policy`.
 
@@ -189,7 +175,7 @@ As a container that is always on, it learns in a volume: `docker build -t compac
 
 **Set the upstream before sending a credentialed request.** By default, the standalone proxy forwards to the public OpenAI, Anthropic or Google endpoint selected by request format. For a gateway, Azure, Vertex AI or Foundry deployment, supply its intended origin with `--upstream URL`, or set `--openai-url`, `--anthropic-url` or `--gemini-url` per provider. The proxy appends the incoming request path to the configured base URL. Include each path prefix once. It forwards the client's provider credentials. The optional `--careful` flag checks for unfamiliar key formats before sending them to public endpoints.
 
-Compache recognizes Chat Completions, Responses, Messages and Gemini generation requests on supported paths. Other HTTP requests pass through, as do requests signed over their body (AWS SigV4, as for Bedrock) and Anthropic's message threads, whose history the provider keeps. A request that only warms the cache (`max_tokens` 0 or 1, or OpenAI's `prewarm`) goes out once, as the conversation would go out now, and counts no turn. Keep the listener on its default loopback address or restrict access at your service boundary. The proxy exposes its health, stats and Prometheus counters (`/compache/metrics`) without authentication.
+compache recognizes Chat Completions, Responses, Messages and Gemini generation requests on supported paths. Other HTTP requests pass through, as do requests signed over their body (AWS SigV4, as for Bedrock) and Anthropic's message threads, whose history the provider keeps. A request that only warms the cache (`max_tokens` 0 or 1, or OpenAI's `prewarm`) goes out once, as the conversation would go out now, and counts no turn.
 
 | Harness | Setting |
 |---|---|
@@ -206,17 +192,6 @@ The HTTP adapter can answer an internal `reopen` before the application receives
 ### Naming a conversation
 
 For the SDK wrapper, set `with compache.thread(conversation_id):` around the outgoing call or send the `x-compache-thread` header. The block takes precedence. The proxy first checks `x-compache-thread` and the supported [session headers](../src/compache/proxy.py), then the request body's `prompt_cache_key` or `session_id`. Without an explicit ID the runtime uses conversation history and tool calls to recognize continuations. Use a stable application conversation ID when available.
-
-## Where the traces are kept
-
-| Traces in | Read them with |
-|---|---|
-| Langfuse | `compache pull langfuse -o threads.jsonl.gz` |
-| MLflow | `compache pull mlflow -o threads.jsonl.gz` |
-| An OpenTelemetry export in the GenAI or OpenInference conventions, as Phoenix and others write | `compache pull otel spans.jsonl -o threads.jsonl.gz` |
-| The sessions that Claude Code or Codex keeps on this machine | `compache pull claude -o threads.jsonl.gz`, or straight into a record: `compache learn claude --from claude` |
-| Your own chat log | Nothing: `compache fit` reads it, see the [guide](guide.md#1-threads) |
-| Nowhere you can read | A record made going forward: `compache fit compache-record` |
 
 ## What was run
 

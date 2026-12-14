@@ -1,4 +1,4 @@
-"""Match an installed host policy's full model-call export to one frozen replay."""
+"""Compare a host's own export of model calls with a replay, and count calls per run in it."""
 
 from collections import Counter
 
@@ -101,6 +101,7 @@ def host_contract(
     provider,
     cache_key,
 ):
+    """The terms a host's call export must share with a replay for `compare_host_ledger`."""
     spec = policy.spec
     header = SharedPrefixCatalog().measure(
         CacheScope(
@@ -166,12 +167,13 @@ def host_contract(
 
 
 def compare_host_ledger(replay, host):
-    """Reprice a complete installed-policy call export on this replay's exact contract.
+    """Price a host's export of its model calls and compare it with the replay's policy.
 
-    The host supplies total exported call count and an explicit completeness
-    attestation, covering failed attempts, timers, summaries and recovery. Their
-    accuracy requires the host's independent metering export. Unobserved usage
-    must never be filled with zero.
+    `host` holds the replay's `host_contract`, the installed `policy_name`, one
+    event per call (failed attempts, pings, summaries and recovery included),
+    the `deployment_call_count` and an `includes_all_calls` attestation. Savings
+    are reported only when the export is complete. Usage the host did not
+    observe must not be filled in with zero.
     """
     contract = replay.get("host_contract")
     if (

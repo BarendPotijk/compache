@@ -50,7 +50,7 @@ function labelOf(key) {
 }
 const readable = message => message.replace(/\b(?:(?:model|app)\.)?[A-Za-z][A-Za-z0-9]*\b/g, word => (!['model', 'app', 'policy', 'compare'].includes(word) && Object.hasOwn(DEFAULTS, word)) || (word.startsWith('model.') && Object.hasOwn(DEFAULTS.model, word.slice(6))) || (word.startsWith('app.') && Object.hasOwn(RULES, word.slice(4))) ? `“${labelOf(word)}”` : word);
 
-// The numbers beside a drawn chart are its own.
+// The median and 95th-percentile fields of each drawn distribution, which show the drawing's own numbers.
 const STATS = {tokenDrawn: ['tokenMedian', 'tokenP95'], gapDrawn: ['gapMedianMinutes', 'gapP95Minutes'], lengthDrawn: ['plannedTurns', 'plannedTurnsP95'], inputNeedDrawn: ['inputDependencyTurnsBack', 'inputDependencyTurnsBackP95'], retrievalNeedDrawn: ['retrievalDependencyTurnsBack', 'retrievalDependencyTurnsBackP95'], outputNeedDrawn: ['outputDependencyTurnsBack', 'outputDependencyTurnsBackP95']};
 // The numbers of the curve a drawing replaced, for when the curve is taken again.
 const curveOf = {};

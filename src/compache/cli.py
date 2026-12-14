@@ -303,6 +303,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _header(args) -> dict:
+    """The `system_prompt` and `tools` options, read from the files given."""
     options = {}
     if args.system_prompt:
         options["system_prompt"] = args.system_prompt.read_text("utf-8")
@@ -468,6 +469,7 @@ def _trimmed(resent) -> list[str]:
 
 
 def _describe(measured) -> list[str]:
+    """Lines that describe a measured workload, for `profile` and `check`."""
     tokens, lengths = measured["tokens_per_turn"], measured["turns_per_thread"]
     lines = [
         f"{measured['threads']:,} threads, {measured['turns']:,} turns.",
@@ -613,7 +615,7 @@ def _packets(args):
 
 
 def _exported(path: Path) -> list:
-    """Observation rows from an export: a JSON list, an API response, or JSONL."""
+    """Langfuse observations or MLflow traces from a JSON list, an API response or JSONL file."""
     opener = gzip.open if path.name.endswith(".gz") else open
     with opener(path, "rt", encoding="utf-8") as stream:
         text = stream.read()
@@ -627,6 +629,7 @@ def _exported(path: Path) -> list:
     return data
 
 
+# Counts in a reader's report of what was left out or read differently, and the line for each.
 _LEFT_OUT = (
     (
         "calls_recorded_twice",
@@ -760,20 +763,23 @@ def _default(args):
 
 
 def _of_agent(folder: Path) -> Path:
-    """A record folder, where the name of an agent stands for the one that `wrap` makes."""
+    """The record folder that `folder` stands for.
+
+    A bare name that is an agent's, or that no folder here has, is the one `wrap` keeps.
+    """
     if len(folder.parts) != 1 or (folder / "calls.jsonl").is_file():
         return folder
-    # Something else may go by an agent's name here.
+    # A folder here with an agent's name but no record in it is not the one meant.
     named = folder.name in AGENTS or not folder.exists()
     return home() / folder if named else folder
 
 
-# How much of a record's end a status line looks at.
+# Bytes at the end of a record that a status line reads.
 _RECENT = 2_000_000
 
 
 def _line(folders) -> str:
-    """The status line of the session that is told of on standard input, or of the last day."""
+    """The status line for the `session_id` given as JSON on standard input, or for the last day."""
     said = None
     try:
         said = None if sys.stdin.isatty() else json.loads(sys.stdin.read() or "null")
@@ -882,7 +888,7 @@ _COMMANDS = {
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command in ("proxy", "wrap"):
-        # These run until they are interrupted, apart from the commands that report.
+        # These print as they run and return an exit status. The others return a result to print.
         try:
             return (run_proxy if args.command == "proxy" else run_agent)(args)
         except (ContractError, OSError, ValueError) as exc:

@@ -2,7 +2,7 @@
 
 > A Python package that fits context compaction and prompt-cache policies to multi-turn chat and tool-call traces. The policy chooses what history remains visible, when a keep-warm request is worth sending, and which cache lifetime to request where supported.
 
-Python 3.11+. Install with `python -m pip install compache`. `compache demo -o policy.json` fits a bundled sample locally without an API key. The repository documentation tracks its checkout. Use the documentation at the matching Git tag for an installed release.
+Python 3.11+. Install with `python -m pip install compache`. `compache demo -o policy.json` fits a bundled sample locally without an API key. The links below are to `main`. For an installed release, read the documentation at its Git tag.
 
 ## Integrate
 

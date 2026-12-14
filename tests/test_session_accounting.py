@@ -89,6 +89,7 @@ class WorkloadAccountingTests(unittest.TestCase):
             with self.subTest(tid=tid):
                 s = self.session(tid)
                 first = self.prepare(s, 1, 0, (self.q, self.d))
+                # Counted in characters: a header of 10, a question of 30 and a document of 1,000.
                 self.assertEqual(first.view.tokens, 1040)
                 response = {
                     "type": "response.completed",
@@ -114,6 +115,9 @@ class WorkloadAccountingTests(unittest.TestCase):
                 second = self.prepare(s, 2, at, self.next_parts)
                 self.assertEqual(self.headers, [])
                 self.assertNotIn((self.d.part_id, self.d.text), self.calls)
+                # Keeping everything is the reported 1,423 plus 140 new tokens, over the 1,500 the
+                # context leaves after the reserve. The cut adds those 140 and a 12-token notice
+                # and removes the 1,000 of the document.
                 rows = second.decision["candidate_input_accounting"]
                 self.assertEqual(rows["keep"]["estimated_input_tokens"], 1563)
                 self.assertEqual(rows["keep"]["local_tokens"], 1180)
@@ -159,6 +163,7 @@ class WorkloadAccountingTests(unittest.TestCase):
         )
         next_plan = self.prepare(s, 2, 20, self.next_parts, header="0123456789NEW")
         keep = next_plan.decision["candidate_input_accounting"]["keep"]
+        # The answer counts as the 52 tokens reported for it, and the header grew by three.
         self.assertEqual(
             (
                 keep["added_tokens"],
@@ -273,6 +278,7 @@ class WorkloadAccountingTests(unittest.TestCase):
         result = s.complete(plan, self.a, ended_at=30, input_tokens=980)
         self.assertEqual(result["due_times"], (255,))
         ping = s.ping_view(run_id="run-1", at=255)
+        # The first request as reported, 980, and its 40-character answer.
         self.assertEqual(ping.tokens, 1020)
         self.assertFalse(s.acknowledge_ping(run_id="older", at=255, input_tokens=50))
         self.assertTrue(

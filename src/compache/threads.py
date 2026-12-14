@@ -289,7 +289,10 @@ def _check_steps(run: dict, start, end, results: int) -> None:
 
 
 class Thread:
-    """One validated conversation in the canonical form."""
+    """One validated conversation in the canonical form.
+
+    Takes a canonical dict only. `load_threads` and `normalize_thread` take the other shapes.
+    """
 
     def __init__(self, data: dict):
         self._data = self._validate(data)
@@ -464,6 +467,7 @@ class Thread:
         return copy.deepcopy(data)
 
     def to_dict(self) -> dict:
+        """The canonical dict, as a deep copy."""
         return copy.deepcopy(self._data)
 
 
@@ -499,7 +503,10 @@ def _iso(value: Any, name: str) -> str:
 
 
 def cache_read_reported(usage: Any) -> bool:
-    """Whether a receipt supplied a read meter, including an explicit zero."""
+    """Whether a usage reports cache reads at all, an explicit zero included.
+
+    A usage without the count says nothing of the cache, which is not the same as a read of zero.
+    """
     if not isinstance(usage, dict):
         dump = getattr(usage, "model_dump", None)
         usage = dump() if callable(dump) else None
@@ -731,7 +738,7 @@ def _reasoned(message: dict) -> bool:
 
 
 def tagged(text: str) -> bool:
-    """Whether a text stands in a tag, as what a harness adds to its tools' results does."""
+    """Whether a text opens with an XML-style tag, as the remarks a harness puts beside tool results do."""
     return re.match(r"\s*<[A-Za-z][\w-]*[\s>]", text) is not None
 
 
@@ -966,8 +973,10 @@ def _in_order(steps: Any, start: str, end: str) -> list[dict]:
 
 
 def normalize_thread(data: Any, *, model: str | None = None) -> dict:
-    """Spell out what a thread leaves implicit. A canonical thread comes back equal.
+    """Spell out what a thread leaves implicit.
 
+    A canonical thread comes back equal, apart from its steps: their times are
+    clamped inside the run and rewritten, and `calls` defaults to their number.
     Missing identities are numbered: run `<thread>:<n>`, parts `<run>:input`,
     `<run>:retrieval:<k>` and `<run>:output`. `model` overrides the recorded
     model of every run, which is what a fit for one price sheet needs.

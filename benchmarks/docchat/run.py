@@ -366,7 +366,7 @@ def answers(args):
     recipe = RetentionRecipe(**json.loads(args.recipe))
     domains = docchat.read_json(HERE / "domains.json")["domains"]
     _, rows, threads, _, grading = load(root, "test")
-    # Graded turns: those that need history first, then as many that do not, in a fixed order.
+    # Graded turns: two thirds that need history and the rest that do not, in a fixed order.
     pool = [
         (entry, thread, run, note)
         for entry, thread, notes in zip(rows, threads, grading)

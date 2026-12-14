@@ -1,4 +1,4 @@
-"""The README's quickstart, the sample it runs on, the figures drawn from committed data, and the links between pages."""
+"""The quickstart and its examples, the sample they run on, the figures drawn from committed data, the links between pages, the skills and the logo."""
 
 import contextlib
 import importlib.metadata

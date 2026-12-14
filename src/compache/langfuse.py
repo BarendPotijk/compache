@@ -55,6 +55,7 @@ _RESENT_SHARE = 0.8
 
 
 def _get(url: str, headers: dict, timeout: float):
+    """One GET: the status, the headers and the body, of an HTTP error too."""
     request = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(
@@ -86,9 +87,10 @@ def fetch(
     """Observation rows of a Langfuse project between two start times.
 
     Keys and host default to LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and
-    LANGFUSE_BASE_URL. `tags` keeps observations of traces with any of them,
-    and `filters` are further conditions in Langfuse's own filter form. Rows
-    come from the observations API of Langfuse 4, newest first.
+    LANGFUSE_BASE_URL (or LANGFUSE_HOST), then Langfuse Cloud. `tags` keeps
+    observations of traces with any of them, and `filters` are further
+    conditions in Langfuse's own filter form. Rows come from the observations
+    API of Langfuse 4, newest first.
     """
     public_key = public_key or os.environ.get("LANGFUSE_PUBLIC_KEY")
     secret_key = secret_key or os.environ.get("LANGFUSE_SECRET_KEY")
@@ -227,6 +229,7 @@ def _blocks(content: Any) -> tuple[str, list[str]]:
 
 
 def _message(raw: Any) -> dict | None:
+    """One message as its role, text and tool results. None for what is not a message."""
     if isinstance(raw, str):
         return {"role": "user", "text": raw, "results": []}
     if not isinstance(raw, dict):
@@ -264,6 +267,7 @@ def _messages(value: Any) -> list[dict]:
 
 
 def _answer(value: Any) -> str:
+    """The assistant's text in the output of a model call or of a trace's root."""
     value = _loads(value)
     if isinstance(value, str):
         return value
@@ -620,6 +624,9 @@ def _trace_log(calls, roots, found) -> tuple[list[dict], dict]:
     if prompts:
         messages.insert(0, {"role": "system", "content": prompts.most_common(1)[0][0]})
     return messages, seen
+
+
+# -- threads ---------------------------------------------------------------
 
 
 def threads_from_observations(

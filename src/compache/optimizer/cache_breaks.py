@@ -1,10 +1,10 @@
-"""Observe prefix reuse on user returns and suspend speculative cache refreshes.
+"""Detect cache breaks on user returns, and stop keep-alive pings where they occur.
 
 Record successful user requests in the same provider cache namespace. Compare
 provider-visible system/tool bytes, preserving order. Byte strings are best
 when SDK serialization differs from the compact JSON used for Python values.
 The host supplies eligible block counts in provider token units. Observation,
-latched suppression, and the warning audit commit in one SQLite transaction.
+the latched stop on pings, and the warning audit commit in one SQLite transaction.
 """
 
 from __future__ import annotations
@@ -67,6 +67,8 @@ def _price_ping_receipt(spec, input_tokens, reads, writes, output_tokens):
 
 @dataclass(frozen=True)
 class CacheScope:
+    """A cache namespace: one installation's thread on one provider, model and cache key."""
+
     installation: str
     provider: str
     model: str
@@ -163,7 +165,8 @@ class CacheBreakChecker:
 
     def __init__(self, path=":memory:"):
         self._lock = RLock()
-        # Sessions end wherever they are collected, perhaps in the middle of something here.
+        # `forget` runs from a session's finalizer, which can fire in the middle of a
+        # transaction here, so it only queues the scope.
         self._gone: deque[str] = deque()
         self._db = sqlite3.connect(
             path, timeout=10, isolation_level=None, check_same_thread=False
@@ -206,7 +209,11 @@ class CacheBreakChecker:
             self._db.close()
 
     def forget(self, scope_id: str) -> None:
-        """Nothing will be asked of a scope any more. It goes with the next request of another."""
+        """Delete a finished scope's rows, warnings included.
+
+        `scope_id` is the scope's fingerprint. The rows go at the next
+        `begin_return` of any scope.
+        """
         self._gone.append(scope_id)
 
     def _clear(self) -> None:
@@ -251,7 +258,11 @@ class CacheBreakChecker:
         )
 
     def begin_return(self, scope: CacheScope, *, run_id, started_at):
-        """Immediately cancel the old timer; only a successful response refreshes the cache."""
+        """Record a user request's arrival, which stops pings until `observe_return`.
+
+        Return False when the request is stale: the scope has recorded this run or a
+        later one, or was reset after it started.
+        """
         scope_id = scope.fingerprint
         run = digest(_id(run_id, "run_id"))
         number(started_at, "started_at", -1e20)
@@ -303,13 +314,12 @@ class CacheBreakChecker:
     ):
         """Record the first successful serving call on a user run, once.
 
-        `reusable_input_tokens` is the block-rounded reusable input capacity of
-        this request on a normal append. Use zero for ineligible requests.
-        When the new publication covers fewer tokens than the request offered,
-        pass its independent request_eligible_input_tokens for the read comparison.
-        Set
-        `cached_input_tokens` only from the provider's actual cache-read counter.
-        `shared_prefix_tokens`, if supplied, is the independently established
+        `reusable_input_tokens` is what this request leaves cached for the next
+        one on a normal append, rounded down to cache blocks; zero for a request
+        that cannot be cached. When this request could read more than it leaves,
+        pass that as `request_eligible_input_tokens`: its reads are compared with
+        it. Set `cached_input_tokens` only from the provider's actual cache-read
+        counter. `shared_prefix_tokens`, if supplied, is the independently established
         block-rounded upper bound on unchanged prefix tokens between this and
         the previous request (actual ordered wire). An estimate is insufficient.
         `verified_shared_static_tokens` is the known common static header length
@@ -464,7 +474,11 @@ class CacheBreakChecker:
         return result
 
     def can_ping(self, scope: CacheScope, *, run_id=None, at=None):
-        """Check immediately before dispatch with current run ID and clock time."""
+        """Whether a ping may go out. Check immediately before dispatch.
+
+        Pass the current run ID and clock time. With neither, it only says
+        whether pings are disabled for the scope.
+        """
         if not isinstance(scope, CacheScope):
             raise ContractError("CacheScope required")
         if at is not None:

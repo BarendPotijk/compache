@@ -66,7 +66,7 @@ def _labels(labels, threads) -> list:
 
 
 def _threads(source, model=None):
-    """Threads priced as one model, its spec, and what the rows record about themselves.
+    """Threads priced as one model, its spec, what the rows record about themselves, and the model.
 
     Without `model` the threads are priced as the model most of them record.
     """
@@ -112,10 +112,11 @@ def _calls(threads):
 
 
 def _observed_until(threads, given, read=None):
-    """When the record ends, where that is given. Otherwise when the threads were read.
+    """When the record ends: `given` if set, else `read`, when the rows say they were read.
 
-    Where neither is known every thread is taken to be over, and where all of them are so young at
-    the time of the read that nobody can be seen to stay away.
+    `read` is passed over when even the earliest turn ended less than a day before it. Then, as
+    when neither is known, the record ends a day after the last turn, and every thread is taken
+    to be over.
     """
     if given is not None:
         return given
@@ -141,23 +142,26 @@ def fit(
 ) -> Policy:
     """Fit what to keep in view, how many keep-warm pings to send and how long the cache is to live.
 
-    `threads` and `labels` are paths to JSONL files (or folders of them), or
-    lists of dicts. `model` names a known model or gives a model spec. Left
-    out, it is the model the threads record, as are the system prompt, the
-    tools and when the record was read. Without labels only the caching is
-    fitted and the whole history stays in view. Where the threads record
-    several model calls in a turn, those are priced.
+    `threads` and `labels` are paths to JSONL files or folders of them, or
+    lists of dicts. A `compache.record` folder as `threads` brings its own
+    labels. Without labels a chat policy fits only the caching and keeps the
+    whole history in view. `model` names a known model or gives a model spec.
+    Left out, it is the model the threads record, as are the system prompt,
+    the tools and when the record was read. `observed_until` is when the
+    record was cut, for a record that ends while conversations were still going.
 
-    `min_retention` is the training minimum before recovery (default 0.8).
-    A held-out replay measures how well that minimum generalizes.
+    `min_retention` is the training minimum before recovery (default 0.8). It
+    holds on the training threads only: `replay` measures it on others.
+    `agent=True` or `False` overrides whether the threads are fitted as an
+    agent's. `lifetimes` replaces the other cache lifetimes priced: model
+    specs, or `()` for the default lifetime only. Other `options` go to the solver.
 
     Every candidate is replayed against the provider's cache rules at the
     threads' own timestamps, each thread priced by a model of returns fitted on
     the others, and the cheapest wins after paying for what it would fetch back.
     Where a known model can be asked for another cache lifetime, as Claude can
-    for an hour, every candidate is priced under that too.
-    `observed_until` is when the record was cut, for a record that ends while
-    conversations were still going. `options` go to the solver.
+    for an hour, every candidate is priced under that too. Where the threads
+    record several model calls in a turn, those are priced.
 
     Where turns are loops of many model calls, as an agent's are, the policy
     decides call by call instead: which tool results stay in view, and what
@@ -267,8 +271,10 @@ def replay(
 ) -> dict:
     """Price a fitted policy on threads it has not seen, against keeping everything.
 
-    With labels the report also says how much of what those threads needed
-    stays in view, and adds the cost of fetching the rest back.
+    `policy` is a `Policy` or its artifact dict, not a path: read a file with
+    `Policy.load`. Threads the policy was fitted on are refused. Returns the
+    report as a dict. With labels it also says how much of what those threads
+    needed stays in view, and adds the cost of fetching the rest back.
     """
     if not isinstance(policy, Policy):
         policy = Policy(policy)
@@ -392,7 +398,10 @@ def _window(count, noun):
 
 
 class Policy:
-    """A fitted policy: what stays in view, and how many pings keep the cache warm."""
+    """A fitted policy: what stays in view, and how many pings keep the cache warm.
+
+    Takes a policy file's contents as a dict. Read a file with `Policy.load`, not by its path.
+    """
 
     def __init__(self, artifact: dict):
         if not isinstance(artifact, dict) or artifact.get("schema_version") not in (
@@ -409,9 +418,11 @@ class Policy:
 
     @classmethod
     def load(cls, path: str | Path) -> Policy:
+        """Read a policy file, as `save` and `compache fit -o` write it."""
         return cls(json.loads(Path(path).read_text("utf-8")))
 
     def save(self, path: str | Path) -> None:
+        """Write the policy as JSON, making its folder where it is missing."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
@@ -420,6 +431,7 @@ class Policy:
 
     @property
     def spec(self) -> ModelSpec:
+        """The model spec the policy was fitted for, at the cache lifetime it asks for."""
         return ModelSpec.from_dict(self.artifact["model_spec"])
 
     @property
@@ -464,6 +476,7 @@ class Policy:
 
     @property
     def max_pings(self) -> int:
+        """Most keep-warm pings in one wait: while a user is away, or while an agent's tool runs."""
         if self.agentic:
             return self.recipe.max_pings
         return (self.artifact.get("planner_options") or {}).get("max_pings", 1)
@@ -723,7 +736,11 @@ class Policy:
 
 @dataclass(frozen=True)
 class Turn:
-    """One request to send: its parts in order, with archived ones reduced to a notice."""
+    """One request to send: its parts in order, with archived ones reduced to a notice.
+
+    `action` is the policy's choice for this request, "keep" or "cut", or "ping" for a keep-warm
+    ping.
+    """
 
     parts: tuple[Source, ...]
     archived_ids: frozenset
@@ -760,11 +777,15 @@ def _thought(usage) -> int:
 
 
 class Session:
-    """One conversation under a policy.
+    """One conversation under a policy. Get one from `Policy.session`.
 
     `prepare` returns the request for a new user message. `complete` records the
     answer. `next_ping_at` says when a keep-warm ping is due. The session keeps
     the full history itself, so an archived part can always be reopened.
+
+    The methods from `thought` to `dropped`, with `copy` and `follows`, are how `Live` tells an
+    agent's session what it sees in the requests. A host that builds its own requests does not
+    need them.
     """
 
     def __init__(self, policy: Policy, thread_id: str, system_prompt, tools):
@@ -774,7 +795,8 @@ class Session:
         if policy.agentic:
             self._engine = agent.AgentEngine(policy.artifact, thread_id)
         else:
-            # Two sessions of one name know nothing of each other, as in a server that makes one a request.
+            # A cache scope of its own per session: two sessions of one thread_id, as a server that
+            # makes one per request has, know nothing of each other.
             mine = str(next(_SESSIONS))
             scope = CacheScope("compache", "declared", self._model, thread_id, mine)
             checker = policy._checker
@@ -787,12 +809,12 @@ class Session:
         # What the latest answered turn opened with, and the one being answered, as hashes.
         self._opened = self._opening = None
         # Whether the latest turn opened with the instructions and tools of the turn before it: a
-        # cache is read only behind what opens a request. A host that sees the requests themselves
-        # knows more than their instructions and tools, and says here what it saw.
+        # cache is read only behind what opens a request. A host that sees the whole requests, as
+        # `Live` does, sets it from those.
         self.steady = True
 
     def copy(self) -> Session | None:
-        """The session as it stands, for a conversation that branches. None where it cannot be copied."""
+        """The session as it stands, for a conversation that branches. None for a chat policy."""
         if not self.policy.agentic:
             return None
         made = Session.__new__(Session)
@@ -864,9 +886,9 @@ class Session:
         Each retrieved item is text, or a dict with `text` and optionally
         `part_id`, `document_id`, `version` and `chunk_id`. An explicit part ID
         identifies this occurrence and must be unique in the thread. Call again with the same
-        arguments to retry a request that was never answered. `uncertain` says that when the
-        request before went out is not known, as for a conversation met in the middle: the
-        policy then weighs how likely its users are back while the cache lives.
+        arguments to retry a request that was never answered. Pass `uncertain=True` where it is
+        not known when the request before went out, as for a conversation met in the middle: a
+        chat policy then weighs the chance that the cache is still warm.
         """
         run = self._run + 1
         parts = [Source(f"{self.thread_id}:{run}:input", "input", run, question)]
@@ -944,11 +966,12 @@ class Session:
         """Record a reply that calls tools, and so does not end `turn`. Returns when the next ping is due.
 
         `text` is what it said and `calls` the arguments of its tool calls.
-        Optional `tool_names` lists the tools dispatched together. An agent's
-        policy learns from the receipt what the provider holds in its cache and
-        when a ping is due while the tools run. Without it the policy goes by
-        its own count. `place` says which message will carry the reply, where
-        that keeps the reply's reasoning in later requests.
+        Optional `tool_names` lists the tools dispatched together. From `usage`
+        an agent's policy learns what the provider holds in its cache and when a
+        ping is due while the tools run. Without it the policy goes by its own
+        count. `place` says which message will carry the reply, where that keeps
+        the reply's reasoning in later requests. A chat policy records nothing
+        here and returns None.
         """
         if self._pending is None or self._pending[0] is not turn.plan.request:
             raise ContractError("no prepared turn to reply to")
@@ -979,11 +1002,14 @@ class Session:
             self._engine.carries(places)
 
     def without(self, places) -> list:
-        """Those of the messages with reasoning that go out without it."""
+        """Which of the messages at `places` go out without their reasoning, because it is out of view."""
         return self._engine.without(places) if self.policy.agentic else []
 
     def binds(self, does: bool) -> None:
-        """Say whether the model takes its reasoning back only behind what stood ahead of it when it was made."""
+        """Say whether the model's reasoning is kept only while everything before it is sent unchanged.
+
+        `models.binds_reasoning` tells that from the model's name.
+        """
         if self.policy.agentic:
             self._engine.flow.binds = does
 
@@ -1004,7 +1030,7 @@ class Session:
 
     @property
     def holds(self):
-        """What goes first with the next cut, where the policy decides call by call."""
+        """The ID of the result the next cut takes first. None for a chat policy."""
         return self._engine.holds if self.policy.agentic else None
 
     def reopened(self, name: str, text: str) -> None:
@@ -1028,7 +1054,7 @@ class Session:
         self._run, self._pending = run, None
 
     def stay_longer(self) -> None:
-        """Say that the model fetches back what it had fetched back before."""
+        """Say that the model wanted again what went out of view: results then stay twice as long."""
         if self.policy.agentic:
             self._engine.flow.stay_longer()
 
@@ -1068,16 +1094,17 @@ class Session:
     ):
         """Record the answer to `turn`. Returns when the next ping is due, if one is.
 
-        `usage` is the provider's usage for the answer call, as a dict in
-        Anthropic's or OpenAI's shape. With it the session tracks real input
-        sizes and notices a cache that stopped hitting. Without it the request
-        is taken to be cached the way the model's rules say. When the turn made
-        several calls, `usage` is that of the first and `last_usage` that of
-        the last: the first shows what the turn found cached, the last what it
-        leaves there. If the host records which visible retrievals the answer
-        cited, pass their part IDs. `changed` says that the application sent
-        something else than it had sent before: a cache that this turn did not
-        read is then its own doing, and no sign that the cache has stopped hitting.
+        `usage` is the provider's usage for the answer call: its SDK object, or a
+        dict in Anthropic's, OpenAI's or Gemini's shape. With it the session
+        tracks real input sizes and notices a cache that stopped hitting. Without
+        it the request is taken to be cached the way the model's rules say. When
+        the turn made several calls, `usage` is that of the first and
+        `last_usage` that of the last: the first shows what the turn found
+        cached, the last what it leaves there. If the host records which visible
+        retrievals the answer cited, pass their part IDs as `cited_part_ids`.
+        `changed` says that the application sent something else than it had
+        sent before: a cache that this turn did not read is then its own doing,
+        and no sign that the cache has stopped hitting. `place` is as for `replied`.
         """
         if self._pending is None or self._pending[0] is not turn.plan.request:
             raise ContractError("no prepared turn to complete")
@@ -1103,7 +1130,7 @@ class Session:
         final = _counters(last_usage)
         spec = self.policy.spec
         if self.policy.agentic:
-            # Its calls were told of one by one: what counts is what the last one left.
+            # `replied` took the earlier calls one by one: what counts here is what the last one left.
             counters = final or counters
             counters["place"] = place
             if place is not None:
@@ -1183,8 +1210,10 @@ class Session:
     def reopen(self, reference: str, offset: int = 0, *, search=("retrieval",)) -> dict:
         """Resolve the model's `reopen` tool call against this conversation's archive.
 
-        Words that are not a reference are looked for in retrieved text. `search`
-        adds `"input"` and `"output"`, for a conversation whose questions hold its sources.
+        Returns the tool result as a dict. Words that are not a reference are
+        looked for in the kinds of part `search` names, retrieved text by default:
+        add `"input"` and `"output"` for a conversation whose questions hold its
+        sources.
         """
         if self._pending is not None:
             request = self._pending[0]

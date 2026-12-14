@@ -47,6 +47,9 @@ The same runs are tests: [`tests/test_integrations.py`](../../tests/test_integra
 ```sh
 pip install openai anthropic google-genai langchain langchain-openai langgraph litellm
 python benchmarks/integrations/run.py --output docs/assets/data/integrations.json
+
+python benchmarks/integrations/users.py coding                  # rewrites users/coding.json
+python benchmarks/integrations/users.py chats --law <slow DocChat build> --finance <fast DocChat build>
 ```
 
-No provider is called and nothing is billed. Hermes' context engine is not among them: it needs Hermes itself. For what providers billed, see the [live runs](../live/README.md) and the [agents](../agents/README.md).
+`run.py` prints the table, and `--output` writes the data the tests hold it to. No provider is called and nothing is billed. Hermes' context engine is not among them: it needs Hermes itself. For what providers billed, see the [live runs](../live/README.md) and the [agents](../agents/README.md).

@@ -1,4 +1,4 @@
-"""Expected static-header reuse from the calendar of completed training requests."""
+"""How often another thread has the static header cached when a request starts."""
 
 from collections import defaultdict
 from hashlib import sha256
@@ -15,7 +15,7 @@ from .shared_prefix import COMPONENTS, SharedPrefixCatalog, _tool_parts, _wire
 def header_traffic_signature(
     system_prompt, default_tools, component_order=COMPONENTS, *, tool_fragments=None
 ):
-    """Identify ordered, exactly framed shared components without persisting text."""
+    """Digest of the system prompt and default tools as sent, in order. Keeps no text."""
     order = tuple(component_order)
     if order not in (COMPONENTS, COMPONENTS[::-1]):
         raise ContractError(
@@ -71,6 +71,11 @@ def _report(counts):
 
 
 def _scope_counts(calendar, header, spec):
+    """Count, per kind of request in one scope, the static header tokens it could read.
+
+    The calendar is swept in start order. A request reads its header up to the
+    largest one that another thread's completed request left cached.
+    """
     counts = {k: _bucket() for k in ("first_runs", "cold_returns", "warm_returns")}
     # A completion is visible only after its request began and finished. Own
     # timestamps track eligible full requests, even with a sub-minimum header.
@@ -131,7 +136,7 @@ def fit_shared_header_traffic(
     cache_key="",
     tool_fragments=None,
 ):
-    """Fit a calendar-based opportunity rate for a declared fixed common header.
+    """Fit how often a first request or cold return finds the static header cached.
 
     One fit describes one provider, model, routing key and fixed header; company
     scopes stay independent. Canonical traces have no provider or routing key

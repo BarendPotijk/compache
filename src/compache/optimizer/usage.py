@@ -18,8 +18,10 @@ def response_usage(response):
     """Return content-free counters from a response, SDK object, or terminal event.
 
     input_tokens includes cache reads. output_tokens includes reasoning. Optional
-    breakdowns remain None when absent. Only a completed response for the exact
-    submitted view is an occupancy anchor. The caller owns event deduplication.
+    breakdowns remain None when absent. mixed_cache_write_ttls is True when the
+    cache writes span both the 30-minute and the 12-hour lifetime. Only a completed
+    response to the exact view sent can anchor input-size estimates (InputAnchor).
+    The caller owns event deduplication.
     """
     if _field(response, "type") in (
         "response.completed",

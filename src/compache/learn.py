@@ -1,15 +1,16 @@
 """A policy that keeps up with the traffic it is applied to.
 
 A `Learner` is a record folder and the policies fitted on it, one per model and
-kind of conversation. It starts with what public runs taught, and fits again in
+kind of conversation. An agent's conversations start on what public runs taught,
+and a chat's are left as they are until labels teach a policy. It fits again in
 the background as the record grows. No text is kept, and nothing is asked of
 the user: the folder is all there is to it.
 
     live = compache.Live(learn="compache-record")
 
 A policy that takes results out of view hides that they would have been needed.
-So one conversation in ten is left as the application wrote it. Those say what
-replies rely on when everything is there, and what the others save.
+So one agent conversation in ten is left as the application wrote it. Those say
+what replies rely on when everything is there, and what the others save.
 
 Until there is a fit, instructions and tools are cached for an hour from the
 first time that would have helped: when somebody comes back, or begins anew,
@@ -82,7 +83,7 @@ def _asked(row: dict):
     return row.get("requested") or row.get("model")
 
 
-# How often a file is asked for again that cannot be had, as on Windows while another process replaces it.
+# How many times to retry a file that cannot be opened, as on Windows while another process replaces it.
 _AGAIN = 100 if os.name == "nt" else 0
 
 
@@ -191,6 +192,7 @@ class Learner:
                 self.folder / "turns.jsonl", encoding="utf-8", errors="replace"
             ) as stream:
                 for line in stream:
+                    # Rows are written with sorted keys, and `v` follows `turn`.
                     if '"turn":1,' not in line:
                         continue
                     try:

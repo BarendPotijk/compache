@@ -1,4 +1,4 @@
-// Read a policy that `compache fit` wrote: the decision, what it was fitted on, every candidate it priced and, in newer files, the workload.
+// Read a policy that `compache fit` wrote: the decision, what it was fitted on, every candidate it priced and, when the file has one, the workload.
 import {configurePolicy} from './engine.mjs';
 import {presetKey} from './models.mjs';
 

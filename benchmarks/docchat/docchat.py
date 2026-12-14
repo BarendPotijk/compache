@@ -11,6 +11,8 @@ The build runs in stages. Each stage stores its result, so a build can stop and 
   assemble  threads, evidence labels, grading notes, a split and a manifest
 
 The plan only proposes which turns need history. The labels come from the verify stage.
+`build` runs every stage. `lock` fetches and parses every source and writes the hash of
+its text to sources.json.
 """
 
 from __future__ import annotations
@@ -460,6 +462,7 @@ def earlier_turn(turn, candidates, *key):
 
 
 def plan_thread(tid, domain, cfg, doc, chunks, tier, seed):
+    """The outline of one thread: persona, length, and per turn a type, what it builds on and its excerpt."""
     low, high = TIERS[tier]
     count = low + int(unit(seed, tid, "length") * (high - low + 1))
     walk = itinerary([i for i, c in enumerate(chunks) if c["evidence"]], seed, tid)
@@ -774,6 +777,7 @@ def judge_prompt(record, answers, done, chunks):
 
 
 def verify_turn(tid, record, done, chunks, models, answerer, judge):
+    """Answer a turn once per candidate set, then grade all the answers in one judge call."""
     sets = candidates(record, done)
     order = sorted(sets, key=lambda name: unit(tid, record["turn"], name))
     letters = {chr(65 + n): name for n, name in enumerate(order)}

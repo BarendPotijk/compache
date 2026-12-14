@@ -13,7 +13,10 @@ from .errors import ContractError
 
 
 def tool_group(names: str | Iterable[str]) -> str | None:
-    """A stable fingerprint of the tools dispatched together. Never include arguments or call IDs."""
+    """A stable fingerprint of the names of the tools dispatched together, or None for none.
+
+    Arguments and call IDs never go into it.
+    """
     if isinstance(names, str):
         names = [names]
     names = tuple(names)
@@ -29,7 +32,10 @@ def check_group(group):
 
 
 class ToolEvidence:
-    """Bound the fit to repeated tool batches. Keep other batches on the pooled policy."""
+    """What recorded conversations show per tool batch: how many rounds back its results were
+    needed, and how long until the call after it. Only batches seen often enough, `groups`, get
+    rules of their own. The others stay on the pooled policy.
+    """
 
     def __init__(self, conversations):
         self.ages = defaultdict(list)
@@ -70,7 +76,9 @@ class ToolEvidence:
         )
 
     def keep(self, rounds, floor):
-        """Propose extra protection for sources reused beyond the pooled horizon."""
+        """Rules for `keep_by_tool`, at most four: rounds that cover a `floor` share of what each
+        batch's results were needed for, where that is more than `rounds`.
+        """
         rules = []
         for group in self.groups:
             ages = sorted(self.ages[group])
@@ -83,7 +91,7 @@ class ToolEvidence:
         return tuple(sorted(rules[:4]))
 
     def ping_groups(self, interval):
-        """Only waits still in progress at the first timer can benefit from different caps."""
+        """At most four batches with waits that outlast a ping `interval`: only those need a cap."""
         spans = {g: sum(wait > interval for wait in self.waits[g]) for g in self.groups}
         return sorted((g for g in spans if spans[g]), key=lambda g: (-spans[g], g))[:4]
 

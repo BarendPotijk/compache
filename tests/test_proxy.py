@@ -151,7 +151,7 @@ class ProxyTests(unittest.TestCase):
                 sent = [json.dumps(b) for b in self.model.bodies]
                 self.assertGreaterEqual(sum(map(noticed, sent)), 3)
                 self.assertTrue(any(NOTE_ASKED in s for s in sent))
-                # The caller's credentials go on to the provider, and compache's own header does not.
+                # The caller's credentials go on to the provider.
                 seen = {k.lower(): v for k, v in self.model.headers[-1].items()}
                 self.assertEqual(seen["authorization"], "Bearer the-callers-key")
                 self.assertEqual(self.model.paths[-1], "/v1/chat/completions")
@@ -200,7 +200,7 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(seen["x-api-key"], "the-callers-key")
         self.assertNotIn("x-compache-thread", seen)
         before = len(self.model.bodies)
-        # Another endpoint passes through byte for byte, and so does a refusal.
+        # Another endpoint passes through, and so does a refusal.
         status, _, data = post(
             url,
             "/v1/embeddings",

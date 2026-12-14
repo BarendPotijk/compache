@@ -1,5 +1,5 @@
-/* One design system for the calculator and the figures in the README: neutral surfaces, one accent.
-   Compache is always the blue, OpenClaw (or any default) the neutral grey. Text wears ink, never a series colour. */
+/* One design system for the calculator and the card figures of scripts/figures.py: neutral surfaces, one accent.
+   Compache is always the blue, the baseline the neutral grey. Text wears ink, never a series colour. */
 :root {
   color-scheme: light dark;
   --page: #f9f9f7; --surface: #fcfcfb;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert BEAM conversations into Compache threads, evidence labels and a fixed split.
+"""Convert BEAM conversations into compache threads, evidence labels and a fixed split.
 
 BEAM supplies long single-thread chats with twenty graded questions each and the
 message IDs that hold the evidence. It supplies no clock, so return timing is a
@@ -468,8 +468,8 @@ def packet(thread_id, run, visible):
 def verify(thread, labels):
     """Check the thread format, and every label against what its turn could see.
 
-    The package's own packet builder copies the whole thread for each label, which
-    is too slow for a thousand-turn conversation. This walks the thread once.
+    The package's `label_index` walks the thread again for each label. This walks
+    it once.
     """
     from compache.labels import normalize_label, validate_label
     from compache.threads import Thread

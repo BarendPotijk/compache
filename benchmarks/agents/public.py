@@ -29,10 +29,12 @@ ROWS = (
     "&config=default&split=train&offset={}&length=3"
 )
 MODELS = ("claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6-luna")
+# Tokens of the instructions and tool definitions that open every call.
 HEADER = 18_000
 
 
 def fetch(folder: Path) -> None:
+    """Download 60 pages of three runs each, at offsets drawn with a fixed seed, skipping those there."""
     folder.mkdir(parents=True, exist_ok=True)
     context = ssl.create_default_context()
     for offset in random.Random(7).sample(range(0, 67_000, 5), 60):
@@ -51,6 +53,7 @@ def fetch(folder: Path) -> None:
 
 
 def runs(folder: Path) -> list[dict]:
+    """The fetched runs as thread rows, one per trajectory, without times."""
     found = []
     for path in sorted(folder.glob("rows-*.json")):
         for item in json.loads(path.read_text())["rows"]:
@@ -106,6 +109,7 @@ def prompts(rows: list[dict], calls: int, median: float, sigma: float = 1.2):
 
 
 def price(folder: Path, output: Path | None) -> None:
+    """Fit and price every case on every model, print a line each, and write the figure's data."""
     rows = runs(folder)
     cases = [("one task at a stretch", 0, sessions(rows, 1, 0))]
     for median in (30, 240, 1800):

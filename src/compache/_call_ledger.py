@@ -16,6 +16,8 @@ def _position(part_id: str) -> tuple:
 
 
 class CallLedger:
+    """The counts of one `Live`: requests sent, in its `stats`, and tokens billed, in `tokens`."""
+
     def __init__(self, stats):
         self.stats = stats
         self._lock = Lock()
@@ -32,7 +34,10 @@ class CallLedger:
     def receipt(
         self, recorder, clock, conversation, kind, source, turn=None, pending=None
     ) -> None:
-        """Count one model call. `source` has the `usage`, `cost` and `model` of its reply."""
+        """Count one model call, keep an answer's usage on its turn, and record the call.
+
+        `source` has the `usage`, `cost` and `model` of its reply.
+        """
         pending = pending or conversation.pending
         conversation.answered = source.model or conversation.answered
         if pending is not None and kind in ("answer", "reopen", "retry"):

@@ -1,4 +1,8 @@
-"""A request, the parts it is made of, and handles to parts that were archived."""
+"""A request and the parts it is made of.
+
+Also the notice and handle that stand in for an archived part, and which earlier
+retrievals the current question protects from a cut.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +17,8 @@ from .contracts import canonical, digest, number
 
 @dataclass(frozen=True)
 class Source:
+    """One part of a request: a user input, a retrieval or an answer of run `run_index`."""
+
     part_id: str
     kind: str
     run_index: int
@@ -22,7 +28,8 @@ class Source:
     chunk_id: str = ""
     # Adapter metadata, never part of the rendered prefix or expansion handle.
     cited_part_ids: tuple[str, ...] = field(default=(), compare=False)
-    # Whether it holds more than its text, and whether no notice can stand for that.
+    # `more`: it holds pictures, documents or sound besides its text. `stays`: it
+    # holds other blocks besides its text, which no notice can stand for.
     more: bool = field(default=False, compare=False)
     stays: bool = field(default=False, compare=False)
 
@@ -45,6 +52,7 @@ class Source:
 
     @cached_property
     def fingerprint(self):
+        """Digest of every field except `cited_part_ids`. The part's handle is bound to it."""
         return digest(
             {
                 k: getattr(self, k)
@@ -55,6 +63,7 @@ class Source:
 
     @cached_property
     def wire(self):
+        """The part as one JSON line, whose size stands for its bytes on the wire."""
         return (
             canonical({"id": self.part_id, "kind": self.kind, "text": self.text}) + "\n"
         )
@@ -62,6 +71,8 @@ class Source:
 
 @dataclass(frozen=True)
 class Request:
+    """The parts sent for one run, in order."""
+
     thread_id: str
     run_id: str
     run_index: int
@@ -70,6 +81,7 @@ class Request:
 
     @classmethod
     def from_thread(cls, thread: Thread, run_id: str):
+        """The full history before run `run_id`, then its input and exposed retrievals."""
         parts = []
         for r in thread.runs:
             parts.append(Source(r.input.part_id, "input", r.run_index, r.input.text))
@@ -136,21 +148,23 @@ class Request:
 
 
 def handle(thread_id: str, source: Source) -> str:
+    """A part's reopen handle: "ctx:" and 24 hex digits, bound to its thread and content."""
     return "ctx:" + digest([thread_id, source.part_id, source.fingerprint])[:24]
 
 
 def notice(reference: str, said: bool = False) -> str:
-    """What stands in the place of an archived part, and how to see it again.
+    """The text that stands in for an archived part, with the call that shows it again.
 
-    It says that the part was seen in full. A model that only finds a reference where text
-    should be takes what it wrote from that text for made up, and takes it back.
+    It says the part was read (or, for the model's own answer, said) in full. A model that
+    finds only a bare reference where the text was takes what it wrote from that text for
+    made up, and retracts it.
     """
     seen = "said" if said else "read"
     return f'[You {seen} this in full. Cleared since: reopen("{reference}") shows it.]'
 
 
 def explained(reference: str) -> str:
-    """The first notice of an agent's conversation, which says what the others are too."""
+    """The first notice in an agent's conversation, which also explains the notices after it."""
     return (
         "[You read this in full when it came in, and what you wrote next comes from it. It was "
         "cleared since to save space, as older results are: each leaves a note like this one. "
@@ -159,10 +173,12 @@ def explained(reference: str) -> str:
 
 
 def placeholder(thread_id: str, source: Source) -> str:
+    """The notice for `source` archived in thread `thread_id`."""
     return notice(handle(thread_id, source), source.kind == "output")
 
 
-# Every notice is this long: a handle is always 28 characters.
+# Every notice for a handle is this many bytes: it is ASCII, "read" and "said" are
+# the same length, and a handle is always 28 characters.
 NOTICE_BYTES = len(notice("")) + 28
 
 
@@ -172,6 +188,10 @@ def wire_part(source: Source) -> str:
 
 @lru_cache(maxsize=1024)
 def terms(text: str):
+    """Content words of `text`: four letters or more, lower case, stop words dropped.
+
+    A final -ing, -ed or -s is cut where four letters remain.
+    """
     stop = {
         "what",
         "which",
@@ -233,7 +253,15 @@ def _identifiers(text: str):
 
 
 def protected_sources(request: Request):
-    """Protect plausible relevant evidence; this is not a semantic guarantee."""
+    """Part IDs of earlier retrievals the current question points to. A heuristic.
+
+    A retrieval is protected when the question names its part, chunk or document
+    ID, shares an identifier with it (such as a case number), or, without one,
+    shares two of its rarer words. So is a retrieval cited by an earlier answer
+    the question refers to: by turn number, identifier, rarer words, or a word
+    such as "previous". A retrieval the current run has again is left out,
+    unless the question names its part ID.
+    """
     old = [
         p
         for p in request.parts
@@ -439,6 +467,11 @@ def protected_sources(request: Request):
 
 
 def expand(request: Request, source_handle: str, offset=0, limit=48_000) -> dict:
+    """One page of a part's text, found by its handle in `request`.
+
+    It holds up to `limit` characters from `offset`, and `next_offset`, which is
+    None after the last page.
+    """
     number(offset, "offset", integer=True)
     number(limit, "limit", 1, 48_000, integer=True)
     source = next(
