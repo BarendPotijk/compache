@@ -22,11 +22,11 @@ text{font-size:10px}.cap{font-size:11.5px}</style>
 <rect class="surface" y="56" width="880" height="505"/>
 <style>.cut{fill:#302f2b;opacity:.06}@media (prefers-color-scheme:dark){.cut{fill:#ece9e2;opacity:.1}}</style>
 <rect class="n" x="24" y="66" width="10" height="10" rx="1"/>
-<text x="40.0" y="75.5" class="t2">back in time: cache still warm (13 turns)</text>
-<rect class="c" x="314.1" y="66" width="10" height="10" rx="1"/>
-<text x="330.1" y="75.5" class="t2">longer pause: a ping kept it warm (4)</text>
-<rect class="o" x="579.8" y="66" width="10" height="10" rx="1"/>
-<text x="595.8" y="75.5" class="t2">cache expired: the history is cut (8)</text>
+<text x="40.0" y="75.5" class="t2">within 5 minutes: cache still warm (13 turns)</text>
+<rect class="c" x="338.5" y="66" width="10" height="10" rx="1"/>
+<text x="354.5" y="75.5" class="t2">longer pause: a ping kept it warm (4)</text>
+<rect class="o" x="604.2" y="66" width="10" height="10" rx="1"/>
+<text x="620.2" y="75.5" class="t2">cache expired: the history is cut (8)</text>
 <rect class="cut" x="226.8" y="126" width="27.5" height="326"/>
 <rect class="cut" x="364.1" y="126" width="27.5" height="326"/>
 <rect class="cut" x="391.5" y="126" width="27.5" height="326"/>

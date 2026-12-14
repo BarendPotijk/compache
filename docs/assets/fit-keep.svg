@@ -82,6 +82,8 @@ text{font-size:10px}.cap{font-size:11.5px}</style>
 <text x="161.0" y="356.0" class="t2">inside: still in the request</text>
 <circle class="o" cx="346" cy="352" r="5"/>
 <text x="357.0" y="356.0" class="t2">outside: trimmed, fetched back when needed</text>
+<text x="646.0" y="356.0" class="tm" text-anchor="middle">11</text>
+<text x="659.0" y="356.0" class="t2">number of turns that far back</text>
 <text x="24.0" y="386.0" class="cap">Fit 1, what to keep when compacting. The 4 sample chats that ship with compache: 71 labelled turns, 22</text>
 <text x="24.0" y="403.0" class="cap">of them needed something from an earlier turn. With these windows 82% of those 22 turns still have it in</text>
 <text x="24.0" y="420.0" class="cap">the request. The rest fetch it back, and that call is in the cost.</text>

@@ -51,6 +51,6 @@ text{fill:#ece9e2}.surface{fill:#0d1117}.s,.t2,.u,.cap{fill:#b5b2aa}.tm{fill:#8a
 <rect class="c" x="485" y="208.1" width="10" height="10" rx="1.5"/>
 <text x="506.0" y="224.2" class="k">compache</text>
 <text x="506.0" y="239.2" class="s">$3.47 for the chat</text>
-<text x="0.0" y="292.0" class="cap">A 30-turn chat on Claude Sonnet 5.5 with 25k tokens of retrieved text per turn, users back after 4</text>
-<text x="0.0" y="309.0" class="cap">minutes at the median. Mean of 100 modeled chats at list prices. No product or provider is run.</text>
+<text x="0.0" y="292.0" class="cap">Modeled: a 30-turn chat on Claude Sonnet 5.5 with 25k tokens of retrieved text per turn, users back</text>
+<text x="0.0" y="309.0" class="cap">after 4 minutes at the median. Mean of 100 chats at list prices. No product or provider is run.</text>
 </svg>
