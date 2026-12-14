@@ -2,9 +2,9 @@
 
 from threading import Lock
 
-from . import notes as notes_
-from .record import left_out
-from .threads import canonical_usage, long_writes
+from .. import notes as notes_
+from ..record import left_out
+from ..threads import canonical_usage, long_writes
 
 
 def _position(part_id: str) -> tuple:

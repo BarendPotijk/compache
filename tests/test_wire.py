@@ -1340,17 +1340,17 @@ class PrefixTests(unittest.TestCase):
         first = hashed("/v1/messages", CLAUDE, known=known)
         marked = wire.Anthropic.with_cache_mark(CLAUDE)
         seen = []
-        told = wire._told
+        told = wire.hashing._told
 
         def counting(value):
             seen.append(value)
             return told(value)
 
-        wire._told = counting
+        wire.hashing._told = counting
         try:
             second = hashed("/v1/messages", marked, known=known)
         finally:
-            wire._told = told
+            wire.hashing._told = told
         self.assertEqual(list(second.hashes), list(first.hashes))
         # Its settings, and the one block that a mark made anew.
         self.assertEqual(len([value for value in seen if isinstance(value, list)]), 2)
