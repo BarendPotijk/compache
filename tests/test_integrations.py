@@ -32,6 +32,16 @@ DATA = json.loads(
 )
 # The APIs that take cache marks, so that a longer cache lifetime can be asked for.
 MARKS = {"anthropic", "openai-chat", "langchain", "litellm", "proxy", "direct"}
+# What the front page calls each integration. It leaves out the transport of one's own.
+FRONT = {
+    "anthropic": "Anthropic SDK",
+    "openai-chat": "OpenAI Chat Completions",
+    "openai-responses": "OpenAI Responses",
+    "google-genai": "Google GenAI SDK",
+    "langchain": "LangChain",
+    "litellm": "LiteLLM",
+    "proxy": "the proxy",
+}
 
 
 class IntegrationTests(unittest.TestCase):
@@ -122,15 +132,32 @@ class IntegrationTests(unittest.TestCase):
     def test_every_integration_is_in_the_results_and_the_pages_show_them(self):
         self.assertEqual([i["id"] for i in DATA["integrations"]], list(harness.APPS))
         self.assertEqual(list(DATA["users"]), list(harness.USERS))
-        # The front page leaves out the transport of one's own. The benchmark's page has every row.
-        shown = {
-            "README.md": [a for a in harness.APPS if a != "direct"],
-            "benchmarks/integrations/README.md": list(harness.APPS),
-        }
-        for page, apps in shown.items():
-            text = (ROOT / page).read_text("utf-8")
-            for line in run.table(DATA, apps).splitlines():
-                self.assertTrue(line in text, f"{page} lacks the row {line}")
+        # The benchmark's page has a row for every integration.
+        page = (HERE / "README.md").read_text("utf-8")
+        for line in run.table(DATA).splitlines():
+            self.assertTrue(line in page, f"the benchmark's page lacks the row {line}")
+        # The front page puts the integrations that save the same on one row, a user per column.
+        front = (ROOT / "README.md").read_text("utf-8")
+        part = front[front.index("### Through every integration") :]
+        table = [
+            [cell.strip().replace("&nbsp;", " ") for cell in line.strip("|").split("|")]
+            for line in part[: part.index("\n## ")].splitlines()
+            if line.startswith("| ")
+        ]
+        users = [name.lower() for name in table[0][1:]]
+        self.assertEqual(sorted(users), sorted(harness.USERS))
+        shown = {}
+        for names, *cells in table[1:]:
+            for name in names.split(" · "):
+                shown[name] = dict(zip(users, cells, strict=True))
+        self.assertEqual(set(FRONT), set(harness.APPS) - {"direct"})
+        self.assertLessEqual(set(FRONT.values()), set(shown))
+        for made in DATA["integrations"]:
+            if made["id"] in FRONT:
+                saved = {
+                    u: f"{made['results'][u]['saving']:.0%}" for u in harness.USERS
+                }
+                self.assertEqual(shown[FRONT[made["id"]]], saved, made["name"])
 
 
 if __name__ == "__main__":
