@@ -4,6 +4,7 @@ import http.client
 import json
 import socket
 import ssl
+import sys
 import tempfile
 import threading
 import time
@@ -408,6 +409,73 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(
             main(["proxy", "--policy", "/no/such/policy.json", "--port", "0"]), 1
         )
+
+
+class EncodingTests(unittest.TestCase):
+    """A request body the proxy cannot read goes out as it came."""
+
+    def test_a_body_this_python_cannot_decode_passes_counted_and_said_once(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        seen = []
+
+        class Provider(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                size = int(self.headers.get("Content-Length") or 0)
+                seen.append(
+                    (self.headers.get("Content-Encoding"), self.rfile.read(size))
+                )
+                said = b'{"ok": true}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(said)))
+                self.end_headers()
+                self.wfile.write(said)
+
+        provider = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+        provider.daemon_threads = True
+        threading.Thread(target=provider.serve_forever, daemon=True).start()
+        self.addCleanup(provider.server_close)
+        self.addCleanup(provider.shutdown)
+        live = Live()
+        server = serve(
+            live, port=0, upstream=f"http://127.0.0.1:{provider.server_address[1]}"
+        )
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def send(body: bytes, encoding: str | None) -> int:
+            connection = http.client.HTTPConnection(
+                "127.0.0.1", server.server_address[1], timeout=10
+            )
+            headers = {"Content-Type": "application/json"}
+            if encoding:
+                headers["Content-Encoding"] = encoding
+            connection.request("POST", "/v1/chat/completions", body, headers)
+            status = connection.getresponse().status
+            connection.close()
+            return status
+
+        squeezed = b"\x28\xb5\x2f\xfd compressed"
+        # A Python without any zstd module: before 3.14, and without zstandard.
+        hidden = dict.fromkeys(("compression.zstd", "backports.zstd", "zstandard"))
+        with mock.patch.dict(sys.modules, hidden):
+            with self.assertLogs("compache", "WARNING") as said:
+                self.assertEqual([send(squeezed, "zstd") for _ in "ab"], [200, 200])
+        self.assertEqual(seen, [("zstd", squeezed)] * 2)
+        self.assertEqual(live.stats["passed_through"], 2)
+        self.assertEqual(len(said.output), 1)
+        self.assertIn("zstd", said.output[0])
+        # A body that is no JSON is for the provider to answer, and passes without a word.
+        with self.assertNoLogs("compache", "WARNING"):
+            self.assertEqual(send(b'{"messages": [', None), 200)
+        self.assertEqual(live.stats["passed_through"], 2)
 
 
 class KeptConnectionTests(unittest.TestCase):

@@ -312,7 +312,7 @@ class OpenAIResponses:
 
     @classmethod
     def follow_up(cls, body: dict, answer: str, text: str, limit: int) -> dict:
-        out = {k: v for k, v in body.items() if k != "stream"}
+        out = {k: v for k, v in body.items() if k not in ("stream", "stream_options")}
         out["input"] = [
             *cls._items(body),
             {"role": "assistant", "content": answer},

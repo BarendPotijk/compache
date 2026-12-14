@@ -19,10 +19,10 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 from .errors import ContractError
-from .labels import normalize_label
+from .labels import label_index, normalize_label
 from .models import Model, model_spec, pricing
 from .optimizer.contracts import DEFAULT_MIN_RETENTION, seconds
-from .optimizer.distribution import measure_cache_reads
+from .optimizer.demand import measure_cache_reads
 from .optimizer.parts import Source, placeholder
 from .record import is_record
 from .record import load as load_record
@@ -634,7 +634,8 @@ def profile(
     if tools is None:
         tools = found["tools"] or ()
     loaded = load_threads(rows, model=spec.model_id)
-    measured = measure(loaded, spec, _rows(labels))
+    # As `fit` does: every label names a run of these threads and is checked against what it saw.
+    measured = measure(loaded, spec, list(label_index(loaded, _rows(labels)).values()))
     notes = []
     preset, scenario = workload(
         measured, spec, model, header_size(spec, system_prompt, tools), notes

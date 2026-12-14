@@ -882,8 +882,8 @@ def _learn(args):
             f"Added {report['added']:,} of {report['sessions']:,} sessions, "
             f"{report['model_calls']:,} model calls, as sizes and times."
         )
-    elif not folder.is_dir():
-        # Only --from starts a record. Learner would make the folder.
+    elif not is_record(folder):
+        # Only --from starts a record. Learner would make the folder, or add policies/ to it.
         raise ContractError(
             f"no record at {folder}: run the agent with `compache wrap` first, "
             "or add the sessions it keeps with --from"

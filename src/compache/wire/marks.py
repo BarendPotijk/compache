@@ -159,7 +159,7 @@ def _header_marked(body: dict, mark: dict, spot, ahead) -> dict:
     for path in found:
         path = (*path, "cache_control")
         body = put(body, path, {**get(body, path), **mark})
-    if found or len(marks) + ("cache_control" in body) >= _MOST_MARKS:
+    if found or _marks_in(body) >= _MOST_MARKS:
         return body
     place = spot(body, mark)
     return body if place is None else put(body, *place)
@@ -281,7 +281,8 @@ def _with_boundary(body: dict, at: int, pieces, placed: list) -> dict:
     else the earliest within it that is neither the last nor in `placed`.
     """
     found = _marks(body)
-    used = len(found) + ("cache_control" in body)
+    # Every mark counts toward the limit, also one inside a tool result, which `found` leaves out.
+    used = _marks_in(body)
     for i in range(min(at, len(body["messages"])) - 1, -1, -1):
         blocks = pieces(body["messages"][i])
         good = [

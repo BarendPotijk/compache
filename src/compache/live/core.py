@@ -241,7 +241,7 @@ class Live:
         self._refusals = 0
         self._notes_off = False
         self._apart: list[threading.Thread] = []
-        # The thread that sends the keep-warm pings, once `compache.wrap.start_pings` made one.
+        # The thread that sends the keep-warm pings, once `start_pings` in wrap.py made one.
         self.pinger = None
         # What happened so far, for a caller that wants to know.
         self.stats = dict.fromkeys(
@@ -408,6 +408,8 @@ class Live:
         """
         try:
             dialect = wire.dialect_for(path)
+            if dialect is None:
+                return
             scan = dialect.scan(body)
             turns = self._turns(scan)
             if not turns or not turns[-1].outputs or dialect.waits_for_tools(body):
@@ -434,7 +436,9 @@ class Live:
         """When the earliest keep-warm ping of any conversation is due, or None."""
         with self._lock:
             waiting = [c for c in self._warm.values() if self._may_ping(c)]
-        due = [c.session.next_ping_at for c in waiting]
+        # A request in another thread may have stood a conversation down since.
+        sessions = [c.session for c in waiting]
+        due = [s.next_ping_at for s in sessions if s is not None]
         return min((at for at in due if at is not None), default=None)
 
     def tick(self, now: float | None = None) -> int:
@@ -847,6 +851,13 @@ class Live:
                 if id(conversation) not in gone:
                     gone.add(id(conversation))
                     held -= conversation.size
+            # A name is counted while a conversation of it is known. One met after that starts
+            # over, as after a restart.
+            reachable = [*known, *self._latest.values(), *self._by_base.values()]
+            reachable += [v[0] for v in self._by_answer.values()]
+            named = {c.named for c in reachable if id(c) not in gone}
+            for name in [n for n in self._names if n not in named]:
+                del self._names[name]
             if not gone:
                 return
             for index in (self._by_chain, self._by_call):
@@ -1195,6 +1206,10 @@ class Live:
     # -- a host's own requests -----------------------------------------------
 
     def _view(self, path: str, body: Any, thread: str) -> Shown:
+        try:
+            self._sweep()
+        except Exception:
+            logger.warning("compache: old conversations were not let go", exc_info=True)
         if not isinstance(body, dict):
             return Shown(self, path, body)
         dialect = wire.dialect_for(path)

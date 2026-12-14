@@ -80,6 +80,7 @@ A session becomes a thread. The export can carry the model, system prompt, tools
 
 - **It needs** a session ID on the traces, with prompts and answers recorded. Sessions that began before the first row read are left out, and the summary counts everything it leaves out.
 - **Choose one app** in a project with `--environment`, `--tag` or `--filter`, which takes Langfuse's own filter JSON. `--rows export.json` reads exported observations instead of the API.
+- **Choose the window** with `--days`, or with `--since` and `--until` as ISO timestamps. An export file is read whole, up to `--until`.
 - **Host.** Langfuse Cloud by default, `LANGFUSE_BASE_URL` for another region or your own Langfuse 4.
 - **Checked** on Langfuse Cloud with the OpenAI drop-in, the Anthropic SDK's own spans, the OpenTelemetry Anthropic instrumentation and `@observe` functions.
 

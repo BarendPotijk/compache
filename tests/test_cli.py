@@ -273,6 +273,24 @@ class CommandTests(unittest.TestCase):
         self.assertIn("A fit prices every thread as one model", out)
         self.assertNotIn("--tag", out)
 
+    def test_an_until_that_is_not_a_time_is_said_to_be_so_for_every_export(self):
+        from test_langfuse import tool_loop as langfuse_loop
+        from test_mlflow import tool_loop
+        from test_otel import export, genai_spans
+
+        files = {
+            "langfuse": {"data": langfuse_loop(session="s0"), "meta": {}},
+            "mlflow": {"traces": tool_loop(session="s0")},
+            "otel": export(genai_spans(session="visit-0")),
+        }
+        for source, content in files.items():
+            with self.subTest(source=source):
+                path = self.base / f"{source}.json"
+                path.write_text(json.dumps(content))
+                status, out, err = run("pull", source, path, "--until", "later")
+                self.assertEqual((status, out), (1, ""))
+                self.assertIn("error: 'later': expected an ISO timestamp", err)
+
     def test_an_export_that_is_not_utf8_text_is_an_error_and_no_traceback(self):
         export = self.base / "export.json"
         export.write_bytes(b'\xff\xfe{"data": []}')
@@ -306,6 +324,15 @@ class CommandTests(unittest.TestCase):
                     self.assertEqual((status, out), (1, ""))
                     self.assertIn(f"error: no record at {home / name}", err)
         self.assertEqual(list(home.iterdir()), [])
+
+    def test_learn_on_a_folder_that_is_not_a_record_leaves_it_as_it_was(self):
+        folder = self.base / "notes"
+        folder.mkdir()
+        (folder / "todo.txt").write_text("nothing recorded here")
+        status, out, err = run("learn", folder)
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn(f"error: no record at {folder}", err)
+        self.assertEqual([p.name for p in folder.iterdir()], ["todo.txt"])
 
     def test_the_help_says_what_profile_proxy_sample_and_wrap_folder_do(self):
         for command, words in (

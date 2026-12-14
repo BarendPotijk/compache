@@ -553,6 +553,89 @@ class VolumeTests(unittest.TestCase):
         self.assertEqual(wire.volume([said, item]), plain)
 
 
+def _cache_marks(body) -> int:
+    """Every cache mark in a request, at any depth."""
+    return json.dumps(body).count('"cache_control"')
+
+
+_MARK = {"type": "ephemeral"}
+
+
+def _searched(call: str) -> list:
+    """A call of the search tool, and its result with a cache mark on the text inside it."""
+    used = {"type": "tool_use", "id": call, "name": "search_docs", "input": {}}
+    text = {"type": "text", "text": PASSAGE, "cache_control": _MARK}
+    result = {"type": "tool_result", "tool_use_id": call, "content": [text]}
+    return [
+        {"role": "assistant", "content": [used]},
+        {"role": "user", "content": [result]},
+    ]
+
+
+_ANSWERED = {
+    "role": "assistant",
+    "content": [{"type": "text", "text": "Two years.", "cache_control": _MARK}],
+}
+# Four cache marks each, two of them inside tool results: one with a mark ahead of the
+# conversation, one with none there.
+_MARKED_WITHIN_RESULTS = {
+    "one ahead": {
+        **CLAUDE,
+        "system": [
+            {
+                "type": "text",
+                "text": "Answer from the documents.",
+                "cache_control": _MARK,
+            }
+        ],
+        "messages": [
+            {"role": "user", "content": "How long is the warranty?"},
+            *_searched("t1"),
+            *_searched("t2"),
+            _ANSWERED,
+            {"role": "user", "content": "And claims?"},
+        ],
+    },
+    "none ahead": {
+        **CLAUDE,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "How long is the warranty?",
+                        "cache_control": _MARK,
+                    }
+                ],
+            },
+            *_searched("t1"),
+            *_searched("t2"),
+            _ANSWERED,
+            {"role": "user", "content": "And claims?"},
+        ],
+    },
+}
+# Every way a dialect adds a cache mark of its own.
+_MARK_STEPS = {
+    "boundaries": lambda body, dialect=wire.Anthropic: dialect.with_boundaries(
+        body, [3]
+    ),
+    "header": lambda body, dialect=wire.Anthropic: dialect.with_header_lifetime(
+        body, 3600
+    ),
+    "end": lambda body, dialect=wire.Anthropic: dialect.with_cache_mark(
+        body, beside=True
+    ),
+    "anew": lambda body, dialect=wire.Anthropic: dialect.with_cache_mark(
+        body, anew=True
+    ),
+    "ping": lambda body, dialect=wire.Anthropic: dialect.follow_up(
+        body, "Thirty days.", ".", 1
+    ),
+}
+
+
 class RewriteTests(unittest.TestCase):
     def test_a_note_goes_last_and_the_cache_mark_before_it(self):
         marked = wire.Anthropic.with_cache_mark(CLAUDE)
@@ -860,6 +943,58 @@ class RewriteTests(unittest.TestCase):
                 said = json.dumps(ping).count('"cache_control"')
                 self.assertEqual(said, min(own + 1, 4))
                 self.assertEqual(ping["messages"][:-2], chat["messages"])
+
+    def test_a_request_never_leaves_with_more_than_four_cache_marks_counting_those_in_tool_results(
+        self,
+    ):
+        """A mark on a block inside a tool result counts toward the four a request takes."""
+        for name, body in _MARKED_WITHIN_RESULTS.items():
+            self.assertEqual(_cache_marks(body), 4)
+            for step, made in _MARK_STEPS.items():
+                with self.subTest(body=name, step=step):
+                    self.assertLessEqual(_cache_marks(made(body)), 4)
+            with self.subTest(body=name, step="all"):
+                for made in _MARK_STEPS.values():
+                    body = made(body)
+                self.assertLessEqual(_cache_marks(body), 4)
+
+    def test_a_request_one_cache_mark_short_of_the_limit_is_filled_to_it_and_no_further(
+        self,
+    ):
+        three = copy.deepcopy(_MARKED_WITHIN_RESULTS["none ahead"])
+        del three["messages"][5]["content"][0]["cache_control"]
+        chat = copy.deepcopy(CHAT)
+        chat["model"] = "anthropic/claude-haiku-5.5"
+        block = {
+            "type": "text",
+            "text": "More.",
+            "cache_control": {"type": "ephemeral"},
+        }
+        chat["messages"][0]["content"] = [block] * 3
+        for dialect, body in ((wire.Anthropic, three), (wire.OpenAIChat, chat)):
+            with self.subTest(dialect=dialect.name):
+                self.assertEqual(_cache_marks(body), 3)
+                for step in ("boundaries", "header", "end", "ping"):
+                    body = _MARK_STEPS[step](body, dialect)
+                    self.assertIn(_cache_marks(body), (3, 4))
+                self.assertEqual(_cache_marks(body), 4)
+
+    def test_a_ping_after_a_streamed_request_carries_no_stream_options(self):
+        """A request that does not stream may not say how to stream, as the first one did."""
+        streamed = {"stream": True, "stream_options": {"include_usage": True}}
+        for dialect, body in (
+            (wire.OpenAIChat, CHAT),
+            (wire.OpenAIResponses, RESPONSES),
+            (wire.Anthropic, {**CLAUDE, "stream": True}),
+        ):
+            body = {**streamed, **body} if dialect is not wire.Anthropic else body
+            for made in (
+                dialect.again(body, 1),
+                dialect.follow_up(body, "Two years.", ".", 1),
+            ):
+                with self.subTest(dialect=dialect.name):
+                    self.assertNotIn("stream", made)
+                    self.assertNotIn("stream_options", made)
 
     def test_a_schema_is_found_and_replaced_where_each_api_keeps_it(self):
         schema = {"type": "object", "properties": {"answer": {"type": "string"}}}

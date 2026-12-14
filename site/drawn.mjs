@@ -10,7 +10,7 @@ export const BINS = Object.freeze({
 // The settings that hold a drawn distribution, and the ladder each one uses. Null means its law is used instead.
 export const DRAWN = Object.freeze({tokenDrawn: 'token', gapDrawn: 'gap', lengthDrawn: 'length', inputNeedDrawn: 'need', retrievalNeedDrawn: 'need', outputNeedDrawn: 'need'});
 
-export const binCount = kind => BINS[kind].edges.length - 1;
+const binCount = kind => BINS[kind].edges.length - 1;
 export function checkDrawn(name, weights) {
   if (weights === null) return;
   const n = binCount(DRAWN[name]);

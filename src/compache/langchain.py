@@ -322,6 +322,11 @@ def middleware(live: Live | None = None):
                 return name, request, None
             try:
                 body, owners = _body(request)
+            except Exception:
+                if live.failed("a request was passed on unchanged"):
+                    raise
+                return name, request, None
+            try:
                 shown = live.show(_PATH, body, thread=name)
             except Exception:
                 # Raised under strict, where `Live` has counted what it raised itself.

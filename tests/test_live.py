@@ -1139,6 +1139,25 @@ class PingTests(unittest.TestCase):
             start_pings(quiet)
             self.assertIsNone(quiet.pinger)
 
+    def test_a_conversation_stood_down_while_the_next_ping_is_looked_for_is_passed_over(
+        self,
+    ):
+        clock = Clock(1_955_000_000.0)
+        live = Live(pinging(), clock=clock)
+        app = ClaudeApp(live, FakeModel(claude_looping, clock=clock), thread="t")
+        app.turn("Question 1?", passage(1))
+        self.assertIsNotNone(live.next_ping_at())
+        may_ping = Live._may_ping
+
+        def then_stood_down(conversation):
+            # A request in another thread stands the conversation down right after the check.
+            found = may_ping(conversation)
+            conversation.session = None
+            return found
+
+        with mock.patch.object(Live, "_may_ping", staticmethod(then_stood_down)):
+            self.assertIsNone(live.next_ping_at())
+
 
 def wire_marks(body) -> list:
     """Where a request's cache marks stand."""
@@ -2781,6 +2800,11 @@ class FailureTests(unittest.TestCase):
         with self.assertNoLogs("compache", level="DEBUG"):
             self.live.conclude("/v1/responses", kept, thread="t")
 
+    def test_a_turn_closed_on_a_path_of_no_known_api_passes_without_a_word(self):
+        said = {"input": "words"}
+        with self.assertNoLogs("compache", level="DEBUG"):
+            self.live.conclude("/v1/embeddings", said, thread="t")
+
 
 class ClockTests(unittest.TestCase):
     def test_a_clock_that_stands_still_or_steps_back_does_not_stop_the_policy(self):
@@ -2821,24 +2845,36 @@ class NoticeTests(unittest.TestCase):
 class SweepTests(unittest.TestCase):
     """What is kept of conversations stays bounded, in time and in size."""
 
-    def conversation(self, live, name, clock, size=2000):
+    def conversation(self, live, name, clock, size=2000, viewed=False):
         messages = [{"role": "user", "content": f"{name}: " + "word " * size}]
-        live.exchange(
-            "/v1/chat/completions",
-            {"model": "claude-sonnet-5-5", "messages": messages},
-            FakeModel().send(),
-            thread=name,
-        )
+        body = {"model": "claude-sonnet-5-5", "messages": messages}
+        if viewed:
+            live.view("/v1/chat/completions", body, thread=name)
+        else:
+            live.exchange("/v1/chat/completions", body, FakeModel().send(), thread=name)
 
     def test_a_conversation_nobody_goes_on_with_is_let_go(self):
+        for viewed in (False, True):
+            with self.subTest(viewed=viewed):
+                clock = Clock(1_950_000_000.0)
+                live = Live(fitted(), clock=clock)
+                self.conversation(live, "old", clock, viewed=viewed)
+                clock.at += 3 * 3600
+                self.conversation(live, "new", clock, viewed=viewed)
+                named = {c.named for c in live.conversations()}
+                self.assertEqual(named, {"new"})
+                self.assertNotIn("old", live._latest)
+
+    def test_a_name_is_forgotten_with_its_conversations(self):
         clock = Clock(1_950_000_000.0)
         live = Live(fitted(), clock=clock)
         self.conversation(live, "old", clock)
-        clock.at += 3 * 3600
+        clock.at += 2 * 3600 + 60
+        self.conversation(live, "kept", clock)
+        clock.at += 60
         self.conversation(live, "new", clock)
-        named = {c.named for c in live.conversations()}
-        self.assertEqual(named, {"new"})
-        self.assertNotIn("old", live._latest)
+        # Counted while a conversation of it is known, and no longer.
+        self.assertEqual(live._names, {"kept": 1, "new": 1})
 
     @staticmethod
     def slow():

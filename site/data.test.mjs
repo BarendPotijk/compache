@@ -59,6 +59,13 @@ test('a chat log is measured as the package measures it', () => {
   // Without labels the needs keep their defaults.
   assert.equal(measure(rows).scenario.inputDependencyProbability, undefined);
 });
+test('a chat log with tools gets the system tokens `compache profile` gives it', () => {
+  const tools = [{name: 'search_documents', description: 'Find passages in the “Notice” leaflet — dose, side effects.\nQuote "exactly".', input_schema: {type: 'object', properties: {query: {type: 'string'}, limit: {type: 'integer', minimum: 1, maximum: 20}}, required: ['query']}, strict: true, cache_control: null}, {name: 'café_menu', input_schema: {type: 'object', properties: {}}}];
+  const row = {thread_id: 'tools', model: 'claude-sonnet-5-5', tools, messages: [{role: 'system', content: 'Answer from the documents.'}, {role: 'user', content: 'Which dose?', at: '2026-01-01T00:00:00Z'}, {role: 'assistant', content: 'Two tablets.', at: '2026-01-01T00:00:05Z'}]};
+  // From the project's Python: compache.profile([row], model='claude-sonnet-5-5')['calculator']['scenario']['systemTokens'],
+  // with `row` this same thread written as JSON. 7 tokens of system prompt and 104 of tools (414 bytes).
+  assert.equal(measure([row]).scenario.systemTokens, 111);
+});
 test('message shapes: blocks, tool results, merged questions, unanswered ends and what cannot be read', () => {
   const t = readThread({thread_id: 't', model: 'm', messages: [{role: 'system', content: 'S'}, {role: 'retrieval', content: 'early'}, {role: 'user', content: [{type: 'text', text: 'a'}], at: 1000}, {role: 'user', content: 'b', at: 1001}, {role: 'assistant', content: 'x', at: 1005}, {role: 'user', content: [{type: 'tool_result', content: 'found'}], at: 1006}, {role: 'assistant', content: 'y', at: 1010}, {role: 'user', content: 'never answered', at: 2000}]});
   assert.equal(t.runs.length, 1); assert.deepEqual(t.runs[0], {start: 1000, end: 1010, input: 'a\n\nb', retrieved: ['early', 'found'], output: 'x\n\ny', calls: 2}); assert.equal(t.system, 'S');

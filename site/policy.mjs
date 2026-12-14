@@ -2,7 +2,7 @@
 import {configurePolicy} from './engine.mjs';
 import {presetKey} from './models.mjs';
 
-export const POLICY_SCHEMA = 'compache-workload-planner-v1', AGENT_SCHEMA = 'compache-agent-v1';
+const POLICY_SCHEMA = 'compache-workload-planner-v1', AGENT_SCHEMA = 'compache-agent-v1';
 export const isPolicy = data => data?.schema_version === POLICY_SCHEMA || data?.schema_version === AGENT_SCHEMA;
 const decision = (recipe, pings, long) => configurePolicy({questions: recipe?.input_runs ?? null, answers: recipe?.output_runs ?? null, retrieved: recipe?.retrieval_runs ?? null, keepUnder: recipe?.keep_under_tokens ?? 0, maxPings: pings, long});
 export function readPolicy(data) {

@@ -2,7 +2,7 @@
 import {BINS, DRAWN, checkDrawn, histogram, weightsOf} from './drawn.mjs';
 import {RULES, COMPARISON_IDS, comparisons, configureRules} from './baselines.mjs';
 
-export const KINDS = Object.freeze(['input', 'retrieval', 'output']);
+const KINDS = Object.freeze(['input', 'retrieval', 'output']);
 // The key of each kind's window in a calculator policy, as links and `configurePolicy` spell it.
 export const WINDOW = Object.freeze({input: 'questions', retrieval: 'retrieved', output: 'answers'});
 // How many turns ahead a decision looks, as the package does.
@@ -109,7 +109,7 @@ function rng(seed) {
 function normal(random) {return Math.sqrt(-2*Math.log(Math.max(random(),1e-12)))*Math.cos(2*Math.PI*random());}
 function lognormal(random, median, p95) {return median*Math.exp(normal(random)*Math.log(p95/median)/z95);}
 function quantile(sorted, q) {if (!sorted.length) return null; const x=(sorted.length-1)*q, i=Math.floor(x); return sorted[i]+(sorted[Math.ceil(x)]-sorted[i])*(x-i);}
-export function distribution(values) {
+function distribution(values) {
   const a=[...values].sort((x,y)=>x-y);
   return {count:a.length, mean:a.length ? a.reduce((x,y)=>x+y,0)/a.length : null, median:quantile(a,.5), p95:quantile(a,.95), min:a[0] ?? null, max:a.at(-1) ?? null};
 }
@@ -567,10 +567,35 @@ export function runArm(workload, config, strategy, {collectDecisions=true,collec
 // -- the fit --------------------------------------------------------------------
 
 // Windows follow 1, 2, 5, 10 and so on below the longest thread, plus the look-backs that cover set shares of what a kind's turns need.
-export function windows(c,kind,longest) {
+function windows(c,kind,longest) {
   const list=new Set([0]); for(let scale=1;scale<longest;scale*=10)for(const n of [1,2,5])if(n*scale<longest)list.add(n*scale);
   const law=needLaw(c,kind); for(const q of [.8,.85,.9,.95,.975])if(law.quantile(q)<longest)list.add(law.quantile(q));
   return [null,...[...list].sort((a,b)=>b-a)];
+}
+// What an applied cut to `window` turns of one kind leaves, over the threads: the tokens of the history it keeps, notices
+// included, and in expectation the needs it holds of those there are. The window on retrieved text counts turns that
+// retrieved. `law` is the kind's age law.
+export function scoreWindow(threads,c,kind,window,law) {
+  const size=t=>kind==='input'?t.inputTokens:kind==='output'?t.outputTokens:t.retrievalTokens, left=noticeOf(kind,c);
+  let kept=0,held=0,needed=0;
+  for(const thread of threads) {
+    const origins=[], before=[0];
+    for(const [i,turn] of thread.turns.entries()) {
+      const n=origins.length, first=window===null?0:Math.max(0,n-window), archived=before[first];
+      kept+=before[n]-archived; for(let k=0;k<first;k++)kept+=Math.min(size(thread.turns[origins[k]]),left);
+      const p=n?c[`${kind}DependencyProbability`]:0;
+      if(p) {
+        let share=1;
+        if(window!==null && first>0) {
+          if(n===i)share=law.within(window,i);
+          else {let all=0,inside=0;origins.forEach((origin,k)=>{const w=law.weight(i-origin);all+=w;if(k>=first)inside+=w;});share=all>0?inside/all:0;}
+        }
+        needed+=p; held+=p*share;
+      }
+      if(kind!=='retrieval' || turn.retrievalTokens>0) {origins.push(i);before.push(before.at(-1)+size(turn));}
+    }
+  }
+  return {window,kept,held,needed};
 }
 // Every combination of one window per kind, scored without a replay as the package does: what an applied cut leaves of the
 // history on an average turn, and of what turns need. Only the frontier is priced: each cut keeps at least a point more than every smaller one.
@@ -579,28 +604,8 @@ export function candidateCuts(workload,config,limit=6) {
   for(const kind of KINDS) {
     const size=t=>kind==='input'?t.inputTokens:kind==='output'?t.outputTokens:t.retrievalTokens, largest=Math.max(0,...workload.threads.flatMap(t=>t.turns.map(size)));
     // A kind that nothing can be archived of has no window.
-    const left=noticeOf(kind,c), list=largest>left?windows(c,kind,longest):[null];
-    scored[kind]=list.map(window=>{
-      let kept=0,held=0,needed=0;
-      for(const thread of workload.threads) {
-        const origins=[], before=[0];
-        for(const [i,turn] of thread.turns.entries()) {
-          const n=origins.length, first=window===null?0:Math.max(0,n-window), archived=before[first];
-          kept+=before[n]-archived; for(let k=0;k<first;k++)kept+=Math.min(size(thread.turns[origins[k]]),left);
-          const p=n?c[`${kind}DependencyProbability`]:0;
-          if(p) {
-            let share=1;
-            if(window!==null && first>0) {
-              if(n===i)share=laws[kind].within(window,i);
-              else {let all=0,inside=0;origins.forEach((origin,k)=>{const w=laws[kind].weight(i-origin);all+=w;if(k>=first)inside+=w;});share=all>0?inside/all:0;}
-            }
-            needed+=p; held+=p*share;
-          }
-          if(kind!=='retrieval' || turn.retrievalTokens>0) {origins.push(i);before.push(before.at(-1)+size(turn));}
-        }
-      }
-      return {window,kept,held,needed};
-    });
+    const list=largest>noticeOf(kind,c)?windows(c,kind,longest):[null];
+    scored[kind]=list.map(window=>scoreWindow(workload.threads,c,kind,window,laws[kind]));
   }
   const all=KINDS.reduce((n,kind)=>n+scored[kind][0].kept,0), needed=KINDS.reduce((n,kind)=>n+scored[kind][0].needed,0), rows=[];
   for(const a of scored.input)for(const b of scored.retrieval)for(const d of scored.output) {

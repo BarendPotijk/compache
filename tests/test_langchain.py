@@ -264,6 +264,22 @@ class MiddlewareTests(unittest.TestCase):
                     with self.assertRaises(KeyError):
                         self.ask(agent, config)
 
+    def test_a_fault_raised_under_strict_is_counted_first(self):
+        import os
+        from unittest import mock
+
+        from compache.live import STRICT
+
+        for broken in ("compache.langchain._body", "compache.langchain._shown"):
+            fault = mock.patch(broken, side_effect=KeyError("a fault in here"))
+            with self.subTest(broken), fault:
+                live = compache.Live(policy(rounds=1))
+                agent, config, _ = self.agent(live, files=1)
+                with mock.patch.dict(os.environ, {STRICT: "1"}):
+                    with self.assertRaises(KeyError):
+                        self.ask(agent, config)
+                self.assertEqual(live.stats["errors"], 1)
+
     def test_without_a_thread_nothing_is_changed(self):
         live = compache.Live(policy(rounds=1))
         agent, _, seen = self.agent(live)

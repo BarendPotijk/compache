@@ -230,5 +230,49 @@ class FitTests(unittest.TestCase):
         )
 
 
+def two_turns(thread_id):
+    run = {"input": "Which one?", "output": "This one."}
+    return {
+        "thread_id": thread_id,
+        "runs": [
+            {**run, "started_at": "2026-03-01T10:00:00Z"},
+            {**run, "started_at": "2026-03-01T10:04:00Z"},
+        ],
+    }
+
+
+class LabelTests(unittest.TestCase):
+    def test_a_label_that_names_no_run_of_the_threads_is_refused(self):
+        threads = [two_turns("a"), two_turns("b")]
+        # Thread a's label, for a run of thread b.
+        crossed = {
+            "schema_version": "compache-label-v2",
+            "thread_id": "a",
+            "target_run_id": "b:2",
+            "status": "complete",
+            "task_requirements": [
+                {
+                    "requirement_id": "needs",
+                    "historical_context_needed": "no",
+                    "alternatives": [{"sources": [{"part_id": "b:2:input"}]}],
+                }
+            ],
+        }
+        for label in (
+            {"thread_id": "elsewhere", "run": 2, "needs": []},
+            {"run": 2, "needs": []},
+            crossed,
+        ):
+            with self.subTest(label=label), self.assertRaises(compache.ContractError):
+                compache.profile(threads, [label], model="claude-sonnet-5-5")
+        # One that names its run is measured, by thread and run or by run ID alone.
+        for label in (
+            {"thread_id": "a", "run": 2, "needs": [["a:1:output"]]},
+            {"run_id": "a:2", "needs": [["a:1:output"]]},
+        ):
+            measured = compache.profile(threads, [label], model="claude-sonnet-5-5")
+            self.assertEqual(measured["measured"]["turns_needing_history"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
