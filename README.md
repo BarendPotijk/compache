@@ -112,7 +112,7 @@ compache takes about half off the bill, or more, where chats run long or users s
 
 ### What providers billed
 
-![The share of the bill compache saved on live runs. On Claude Haiku 5.5, whose cache lasts 5 minutes by default: a document chat 46% less, and 18% less than an app already on the 1-hour cache. Claude Code 61% less on one task in 13 prompts, 84% less over 16 issues in one conversation, 16% less in sessions of five or six issues. On GPT-6 Luna, whose cache lasts 30 minutes: a document chat 2% less, Codex 9% more on one task](docs/assets/results-billed.svg)
+![The share of the bill compache saved on live runs. On Claude Haiku 5.5, whose cache lasts 5 minutes by default: a document chat 46% less, and 18% less than an app already on the 1-hour cache. Claude Code 61% less on one task in 13 prompts, 84% less over 16 issues in one conversation, 16% less in sessions of five or six issues. On GPT-6 Luna, whose cache lasts 30 minutes: a document chat 2% less, Codex 3% more on one task](docs/assets/results-billed.svg)
 
 Long sessions save most: without compache, Claude Code's requests grow past 100,000 tokens, above which Haiku costs five times as much. On GPT-6 Luna the cache outlasts these breaks, so there was next to nothing to cut, and Codex's bill moved with the calls the agent chose to make.
 
@@ -131,7 +131,7 @@ On Claude Haiku 5.5 unless a row names another model. Chat bills are per 1,000 m
 | Claude Code, 16 issues in one conversation | $0.98 | $0.15 | 84% less |
 | Claude Code, sessions of five or six issues | $0.059 | $0.050 | 16% less |
 | Document chat on GPT-6 Luna | $0.90 | $0.88 | 2% less |
-| Codex on GPT-6 Luna, one task in 13 prompts | $0.058 | $0.063 | ≈9% more |
+| Codex on GPT-6 Luna, one task in 13 prompts | $0.061 | $0.063 | 3% more |
 
 </details>
 

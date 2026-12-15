@@ -151,6 +151,17 @@ class ReadmeNumbers(unittest.TestCase):
         self.shows(
             agents, "alone $0.98, compache $0.15", "| $0.059 |", "| **$0.050** |"
         )
+        (codex,) = (
+            row
+            for group in data("results.json")["billed"]
+            for row in group["rows"]
+            if row["name"].startswith("Codex")
+        )
+        self.shows(
+            agents,
+            f"| **One task in {prompts} prompts**, Codex "
+            f"| {dollars(codex['without'], '0.001')} | | | {dollars(codex['with'], '0.001')} |",
+        )
         tools = {arm["name"]: arm for arm in data("compare-live.json")["arms"]}
         hour, ours = tools["Whole history, one-hour entries"], tools["compache"]
         self.shows(

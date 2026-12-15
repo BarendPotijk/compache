@@ -1,22 +1,28 @@
-"""The agent benchmark ends every process it starts, whatever way a run ends.
+"""The agent benchmark ends every process it starts, and reads the bill of every call.
 
 Agents and tools run in sessions of their own, out of reach of Ctrl-C and of the runner's end.
 These tests play harmless local processes in their place: one that ignores SIGTERM and has
-started a child that ignores it too.
+started a child that ignores it too. The provider's bill is read by a server of the benchmark's
+own, which here stands in front of a local server that streams a reply as the provider does.
 """
 
+import http.client
 import importlib.util
+import json
 import os
 import shlex
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from argparse import Namespace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -258,6 +264,152 @@ class AgentBenchmarkProcessTests(unittest.TestCase):
                 self.assertEqual(running(started), [])
                 # A run broken off is not recorded as done, so that `--resume` takes it up again.
                 self.assertFalse((work / "results.jsonl").exists())
+
+
+# A reply as the provider streams it: what the call cost comes with the last event.
+USAGE = {
+    "input_tokens": 18265,
+    "input_tokens_details": {"cached_tokens": 16692},
+    "output_tokens": 328,
+    "cost": 0.00052747,
+}
+EVENTS = (
+    {"type": "response.output_text.delta", "delta": "DONE"},
+    {"type": "response.completed", "response": {"usage": USAGE}},
+)
+CALL = json.dumps({"model": "openai/gpt-6-luna", "stream": True}).encode()
+
+
+class Upstream(BaseHTTPRequestHandler):
+    """Stands in for the provider. It waits at the server's gates: with the call in hand before it
+    answers, and with every event sent before it ends the reply."""
+
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        gates = self.server.gates
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        gates["asked"].set()
+        gates["answer"].wait(10)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        for event in EVENTS:
+            data = b"data: %s\n\n" % json.dumps(event).encode()
+            self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
+            self.wfile.flush()
+        gates["end"].wait(10)
+        self.wfile.write(b"0\r\n\r\n")
+
+
+@unittest.skipUnless(
+    hasattr(os, "killpg"), "the benchmark runs agents in POSIX process groups"
+)
+class AgentBenchmarkBillTests(unittest.TestCase):
+    """The provider bills a call that it answered, whether or not the agent stayed for the reply."""
+
+    def setUp(self):
+        made = tempfile.TemporaryDirectory()
+        self.addCleanup(made.cleanup)
+        self.log = Path(made.name) / "provider.jsonl"
+        self.gates = {name: threading.Event() for name in ("asked", "answer", "end")}
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+        upstream.daemon_threads = True
+        upstream.gates = self.gates
+        port = upstream.server_address[1]
+        patch = mock.patch.object(
+            http.client,
+            "HTTPSConnection",
+            lambda host, timeout, context: http.client.HTTPConnection(
+                "127.0.0.1", port, timeout=timeout
+            ),
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.bill = run.Bill(1.0)
+        self.meter = run.provider("key", self.bill, self.log)
+        for server in (run.started(upstream), self.meter):
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+        # Last in, first out: nothing waits at a gate while the servers shut down.
+        self.addCleanup(lambda: [gate.set() for gate in self.gates.values()])
+
+    def ask(self) -> socket.socket:
+        """Send the call as an agent does, and return the connection its reply comes on."""
+        client = socket.create_connection(self.meter.server_address, 10)
+        client.sendall(
+            b"POST /v1/responses HTTP/1.1\r\nHost: provider\r\n"
+            b"Content-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+            % (len(CALL), CALL)
+        )
+        return client
+
+    @staticmethod
+    def hang_up(client: socket.socket) -> None:
+        """Drop the connection at once, so that whatever is written to it next fails."""
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        client.close()
+
+    def assert_billed(self, within: float = 10.0) -> None:
+        """The call is on the bill once, with what the provider said it cost."""
+        until = time.monotonic() + within
+        while not (self.log.exists() and self.log.read_text().endswith("\n")):
+            if time.monotonic() > until:
+                raise AssertionError("the call was not logged")
+            time.sleep(0.02)
+        (row,) = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertEqual(
+            (row["status"], row.get("path"), row.get("cost")),
+            (200, "/v1/responses", USAGE["cost"]),
+        )
+        self.assertEqual(
+            row.get("usage"),
+            {"input": 18265, "output": 328, "cache_read": 16692, "cache_write": 0},
+        )
+        self.assertEqual(self.bill.spent, USAGE["cost"])
+
+    def test_a_reply_read_to_its_end_is_passed_on_whole_and_billed(self):
+        for gate in ("answer", "end"):
+            self.gates[gate].set()
+        connection = http.client.HTTPConnection(*self.meter.server_address, timeout=10)
+        self.addCleanup(connection.close)
+        connection.request(
+            "POST", "/v1/responses", CALL, {"Content-Type": "application/json"}
+        )
+        answer = connection.getresponse()
+        lines = answer.read().decode().splitlines()
+        self.assertEqual(answer.status, 200)
+        self.assertEqual(
+            [json.loads(line[5:]) for line in lines if line.startswith("data:")],
+            list(EVENTS),
+        )
+        self.assert_billed()
+
+    def test_an_agent_that_hangs_up_after_the_last_event_is_billed_all_the_same(self):
+        # As Codex does: it drops the stream once it has read `response.completed`, ahead of the
+        # end of the reply.
+        self.gates["answer"].set()
+        client = self.ask()
+        read = b""
+        while b"response.completed" not in read:
+            more = client.recv(65536)
+            self.assertTrue(more, "the reply ended before its last event")
+            read += more
+        self.hang_up(client)
+        self.gates["end"].set()
+        self.assert_billed()
+
+    def test_an_agent_that_hangs_up_before_the_reply_is_billed_all_the_same(self):
+        client = self.ask()
+        self.assertTrue(self.gates["asked"].wait(10))
+        self.hang_up(client)
+        for gate in ("answer", "end"):
+            self.gates[gate].set()
+        self.assert_billed()
 
 
 if __name__ == "__main__":

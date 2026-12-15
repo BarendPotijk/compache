@@ -196,26 +196,32 @@ def provider(key: str, bill: Bill, log: Path) -> ThreadingHTTPServer:
             for name, value in answer.getheaders():
                 if name.lower() not in held:
                     self.send_header(name, value)
-            got = b""
+            # An agent may hang up before a reply is through: Codex does as soon as it has read the
+            # last event. The provider bills the call all the same, so the reply is read to its end
+            # and counted, whoever is still listening.
+            got, gone = b"", False
+
+            def pass_on(send, *data) -> None:
+                nonlocal gone
+                if not gone:
+                    try:
+                        send(*data)
+                        self.wfile.flush()
+                    except OSError:
+                        gone = self.close_connection = True
+
             if streams:
                 self.send_header("Transfer-Encoding", "chunked")
-                self.end_headers()
-                gone = False
+                pass_on(self.end_headers)
                 while chunk := answer.read1(65536):
                     got += chunk
-                    if not gone:
-                        try:
-                            self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
-                            self.wfile.flush()
-                        except OSError:
-                            gone = self.close_connection = True
-                if not gone:
-                    self.wfile.write(b"0\r\n\r\n")
+                    pass_on(self.wfile.write, b"%x\r\n%s\r\n" % (len(chunk), chunk))
+                pass_on(self.wfile.write, b"0\r\n\r\n")
             else:
                 got = answer.read()
                 self.send_header("Content-Length", str(len(got)))
-                self.end_headers()
-                self.wfile.write(got)
+                pass_on(self.end_headers)
+                pass_on(self.wfile.write, got)
             connection.close()
             usage, error = _usage(got, streams), None
             bill.add(usage.get("cost") or 0)
@@ -239,12 +245,20 @@ def provider(key: str, bill: Bill, log: Path) -> ThreadingHTTPServer:
         def do_POST(self):
             try:
                 self.handle_one()
-            except OSError as error:
+            except (OSError, http.client.HTTPException) as error:
+                # No reply was read to its end: the provider could not be reached or broke off, or
+                # the agent left before it had asked. What was billed, if anything, is not known,
+                # and nothing is counted.
                 self.close_connection = True
-                with open(log, "a", encoding="utf-8") as stream:
-                    stream.write(
-                        json.dumps({"status": 599, "error": str(error)}) + "\n"
-                    )
+                row = {
+                    "at": round(time.time(), 2),
+                    "path": self.path.split("?")[0],
+                    "status": 599,
+                    "cost": 0,
+                    "error": str(error) or type(error).__name__,
+                }
+                with bill.lock, open(log, "a", encoding="utf-8") as stream:
+                    stream.write(json.dumps(row) + "\n")
 
         do_GET = do_POST
 
