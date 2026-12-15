@@ -48,9 +48,9 @@
     },
     {
      "name": "Codex, one task in 13 prompts",
-     "without": 0.058,
+     "without": 0.061,
      "with": 0.063,
-     "change": 0.09
+     "change": 0.03
     }
    ]
   }
