@@ -2,7 +2,7 @@
 """Draw the figures under docs/assets from the data files in docs/assets/data.
 
     python scripts/figures.py              # every figure
-    python scripts/figures.py breaks thread   # some of: headline, growth, keep, requests, breaks, agents, sessions, thread, openclaw, preview, live, compare, tools, workflow, billed
+    python scripts/figures.py breaks thread   # some of: headline, growth, keep, requests, breaks, agents, sessions, thread, openclaw, preview, live, compare, tools, workflow
 
 Each writes docs/assets/<file>.svg, as named in `FIGURES`.
 
@@ -31,8 +31,6 @@ Where the data comes from:
     agents-live.json   python benchmarks/agents/run.py report --work <folders> --figure ..., with its headings
     compare.json       python benchmarks/compare/run.py price --data <fast> <mixed> <slow> --sizes ... --output ...
     compare-live.json  python benchmarks/compare/live.py report --work <folder> --figure docs/assets/data/compare-live.json
-    results.json       the live runs under "What providers billed" in README.md, which tests/test_readme_numbers.py
-                       holds to the data of the pages they come from
 """
 
 from __future__ import annotations
@@ -256,10 +254,6 @@ def dollars(value):
 
 def away(seconds):
     return f"{seconds} seconds" if seconds < 120 else f"{seconds // 60} minutes"
-
-
-def money(value):
-    return f"${value:,.3f}" if value < 0.1 else f"${value:,.2f}"
 
 
 def stride(most, steps):
@@ -1364,76 +1358,6 @@ def workflow():
     )
 
 
-# -- the results ----------------------------------------------------------------
-
-
-def billed(data):
-    """One bar per live workload: the share of the bill compache saved, or left of the line, the share it added."""
-    groups = data["billed"]
-    rows = [row for group in groups for row in group["rows"]]
-    rise = max(0, *(row["change"] for row in rows))
-    # The length of a bar that saves the whole bill: shorter where a bill rose so far that the bar
-    # for it, a whole bar and its label would otherwise reach the column of bills.
-    whole = min(220, 240 / (1 + rise))
-    # The line the bars start from: right of the longest name of a workload, with room on its
-    # left for the largest bill that went up.
-    x0 = 334 + whole * rise
-    marks, y, said = [], 42, []
-    for group in groups:
-        marks.append(tx(0, y, group["group"].upper(), "m"))
-        y += 22
-        told = []
-        for row in group["rows"]:
-            less, long = row["change"] < 0, whole * abs(row["change"])
-            change = f"{abs(row['change']):.0%} {'less' if less else 'more'}"
-            bills = f"{money(row['without'])} to {money(row['with'])}"
-            marks += [
-                tx(0, y, row["name"], "t13"),
-                rect(
-                    x0 if less else x0 - long,
-                    y - 11,
-                    max(long, 1),
-                    14,
-                    A if less else GREY2,
-                    min(2, long / 2),
-                ),
-                tx(x0 + (long if less else 0) + 8, y, change, "v halo ground-s"),
-                tx(WIDTH, y, bills, "s", "end"),
-            ]
-            told.append(f"{row['name']}, {bills}, {change}")
-            y += 22
-        said.append(f"{group['group']}: {'; '.join(told)}")
-        y += 10
-    foot = y - 26
-    body = [
-        tx(x0, 12, "SHARE OF THE BILL SAVED", "m"),
-        tx(WIDTH, 12, "BILL WITHOUT, TO BILL WITH", "m", "end"),
-    ]
-    for share in (0.5, 1):
-        at = x0 + share * whole
-        body += [
-            line(at, 22, at, foot),
-            tx(at, foot + 16, f"{share:.0%}", "ax", "middle"),
-        ]
-    body += marks + [
-        line(x0, 22, x0, foot, GREY2),
-        tx(x0, foot + 16, "0%", "ax", "middle"),
-    ]
-    if rise > 0:
-        body += chips(
-            [(A, "share of the bill saved"), (GREY2, "bill went up")], foot + 44
-        )
-        foot += 30
-    return figure(
-        foot + 24,
-        "Billed by the provider: how much of the bill compache saved",
-        ". ".join(said) + ".",
-        body,
-        "The share of the bill compache took off, for the same conversations or tasks without and with it.",
-        "Billed by the provider. Chat bills are per 1,000 messages, agent bills per task or session.",
-    )
-
-
 FIGURES = {
     "headline": ("headline.svg", "live.json", headline),
     "growth": ("chat-growth.svg", "chat-growth.json", growth),
@@ -1449,7 +1373,6 @@ FIGURES = {
     "compare": ("compare-cost.svg", "compare.json", compare),
     "tools": ("compare-live.svg", "compare-live.json", tools),
     "workflow": ("workflow.svg", None, workflow),
-    "billed": ("results-billed.svg", "results.json", billed),
 }
 
 

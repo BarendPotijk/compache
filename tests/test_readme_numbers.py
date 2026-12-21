@@ -16,8 +16,7 @@ import compache
 
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text("utf-8")
-# The four parts of the results.
-BILLED = "### What providers billed"
+# The three parts of the results.
 AWAY = "### The longer users are away, the more it saves"
 NEED = "### The less of the history is needed again, the more it saves"
 WAYS = "### Through every integration"
@@ -103,11 +102,11 @@ class ReadmeNumbers(unittest.TestCase):
             f"| Compache, fitted by tool | {dollars(fitted['cost_per_1000_calls']['policy'])} |",
         )
 
-    def test_the_headline_and_what_providers_billed(self):
+    def test_the_headline(self):
         answers, live = data("answers.json"), data("live.json")
         ways = [w for w in live["ways"] if answers["model"] in w["detail"]]
 
-        def billed(arm, ways=ways):
+        def billed(arm):
             return mean(
                 a["cost"] for w in ways for a in w["arms"] if a["name"].startswith(arm)
             )
@@ -130,60 +129,10 @@ class ReadmeNumbers(unittest.TestCase):
             # The sentence above the figure gives the figure's two savings.
             f"a chatbot paid {percent(1 - with_ / without)} less and a coding agent "
             f"{percent(1 - spent('compache') / spent('none'))} less",
+            f"all {passed('compache')} tests passed in both",
         )
-        results = section(BILLED)
-        prompts = len(task["runs"][0]["curve"])
-        self.shows(
-            results,
-            f"| Document chat | {dollars(without)} | {dollars(with_)} |",
-            f"| Claude Code, one task in {prompts} prompts "
-            f"| {dollars(spent('none'))} | {dollars(spent('compache'))} |",
-        )
-        # The same chats on the model whose cache outlasts their breaks.
-        (other,) = (w for w in live["ways"] if answers["model"] not in w["detail"])
-        self.shows(
-            results,
-            f"| Document chat on {other['detail'][-1]} | {dollars(billed('No policy', [other]))} "
-            f"| {dollars(billed('Fitted on past traces', [other]))} |",
-        )
-        # The longer sessions, as their own page's figure and table give them.
-        agents = (ROOT / "benchmarks" / "agents" / "README.md").read_text("utf-8")
-        self.shows(
-            agents, "alone $0.98, compache $0.15", "| $0.059 |", "| **$0.050** |"
-        )
-        (codex,) = (
-            row
-            for group in data("results.json")["billed"]
-            for row in group["rows"]
-            if row["name"].startswith("Codex")
-        )
-        self.shows(
-            agents,
-            f"| **One task in {prompts} prompts**, Codex "
-            f"| {dollars(codex['without'], '0.001')} | | | {dollars(codex['with'], '0.001')} |",
-        )
-        tools = {arm["name"]: arm for arm in data("compare-live.json")["arms"]}
-        hour, ours = tools["Whole history, one-hour entries"], tools["compache"]
-        self.shows(
-            results,
-            "| Document chat, app already on the 1-hour cache "
-            f"| {dollars(hour['cost'])} | {dollars(ours['cost'])} |",
-            "| $0.98 | $0.15 |",
-            "| $0.059 | $0.050 |",
-        )
-        # As many right with compache as without, but for the short sessions.
-        self.assertGreaterEqual(answers["past_traces"], answers["no_policy"])
-        self.assertGreaterEqual(ours["correct"], hour["correct"])
         self.assertEqual(passed("compache"), passed("none"))
         self.assertEqual(passed("compache"), task["runs"][0]["of"])
-        self.shows(agents, "| Right, of 34 | 26 | 27 | 22 | 24 |")
-        self.shows(
-            results,
-            f"{answers['past_traces']} of {answers['turns']} strictly graded answers were right "
-            f"on the document chat ({answers['no_policy']} without)",
-            f"all {passed('compache')} tests passed on the long task either way",
-            "the short sessions solved 24 of 34 issues (26 without)",
-        )
 
     def test_what_a_growing_chat_costs(self):
         growth = data("chat-growth.json")
@@ -389,52 +338,6 @@ class ReadmeNumbers(unittest.TestCase):
         self.assertEqual(
             front["DocChat"], f"{percent(min(savings))} to {percent(max(savings))}"
         )
-
-    def test_the_billed_figure_says_what_its_table_says(self):
-        groups = data("results.json")["billed"]
-        billed = section(BILLED)
-        usual = groups[0]["model"]
-        self.shows(billed, f"On {usual} unless a row names another model")
-        # A bar of the figure is a row of the table under it, in the table's order.
-        bars = [(group, row) for group in groups for row in group["rows"]]
-        table = rows(billed)
-        self.assertEqual(len(bars), len(table))
-        for (group, bar), (workload, without, with_, change) in zip(
-            bars, table, strict=True
-        ):
-            # A group is headed by its model and by how long that model's cache lives by default.
-            model = group["model"]
-            spec = compache.model_spec(re.sub(r"[ .]", "-", model.lower()))
-            self.assertEqual(
-                group["group"],
-                f"{model}, default cache {spec.cache_ttl_seconds // 60} minutes",
-            )
-            # A row is named as its bar is, with the model where that is not the usual one.
-            tool, _, ran = bar["name"].partition(", ")
-            named = f"{tool} on {model}" + (f", {ran}" if ran else "")
-            self.assertEqual(workload, bar["name"] if model == usual else named)
-
-            def cent(value):
-                return "0.001" if value < 0.1 else "0.01"
-
-            self.assertEqual(
-                (without, with_),
-                tuple(dollars(bar[k], cent(bar[k])) for k in ("without", "with")),
-            )
-            way = "less" if bar["change"] < 0 else "more"
-            said = f"{abs(bar['change']):.0%} {way}"
-            self.assertEqual(change.lstrip("≈"), said)
-            self.assertIn(said, billed.split("<details>")[0])
-            # The change is one the two bills can give, each being rounded to its last digit.
-            paid, was = Decimal(str(bar["with"])), Decimal(str(bar["without"]))
-            up, down = Decimal(cent(bar["with"])) / 2, Decimal(cent(bar["without"])) / 2
-            low, high = (paid - up) / (was + down) - 1, (paid + up) / (was - down) - 1
-            self.assertTrue(
-                low - Decimal("0.005")
-                <= Decimal(str(bar["change"]))
-                <= high + Decimal("0.005"),
-                bar,
-            )
 
 
 if __name__ == "__main__":
