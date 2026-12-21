@@ -110,33 +110,6 @@ compache wrap claude     # or codex, opencode, gemini and others
 
 compache takes about half off the bill, or more, where chats run long or users step away, little where sessions are short, and next to nothing where the provider's cache outlasts the breaks. For your own number, put your workload in the [cost calculator](https://barendpotijk.github.io/compache/).
 
-### What providers billed
-
-![The share of the bill compache saved on live runs. On Claude Haiku 5.5, whose cache lasts 5 minutes by default: a document chat 46% less, and 18% less than an app already on the 1-hour cache. Claude Code 61% less on one task in 13 prompts, 84% less over 16 issues in one conversation, 16% less in sessions of five or six issues. On GPT-6 Luna, whose cache lasts 30 minutes: a document chat 2% less, Codex 3% more on one task](docs/assets/results-billed.svg)
-
-Long sessions save most: without compache, Claude Code's requests grow past 100,000 tokens, above which Haiku costs five times as much. On GPT-6 Luna the cache outlasts these breaks, so there was next to nothing to cut, and Codex's bill moved with the calls the agent chose to make.
-
-The work held up. With compache 135 of 208 strictly graded answers were right on the document chat (125 without), all 14 tests passed on the long task either way, and the short sessions solved 24 of 34 issues (26 without). No difference is beyond chance.
-
-<details>
-<summary>The same numbers as a table</summary>
-
-On Claude Haiku 5.5 unless a row names another model. Chat bills are per 1,000 messages, agent bills per task or session.
-
-| Workload | Without | With compache | Change in bill |
-|:--|--:|--:|--:|
-| Document chat | $2.68 | $1.45 | 46% less |
-| Document chat, app already on the 1-hour cache | $1.80 | $1.48 | 18% less |
-| Claude Code, one task in 13 prompts | $0.33 | $0.13 | 61% less |
-| Claude Code, 16 issues in one conversation | $0.98 | $0.15 | 84% less |
-| Claude Code, sessions of five or six issues | $0.059 | $0.050 | 16% less |
-| Document chat on GPT-6 Luna | $0.90 | $0.88 | 2% less |
-| Codex on GPT-6 Luna, one task in 13 prompts | $0.061 | $0.063 | 3% more |
-
-</details>
-
-[Chats](benchmarks/live/README.md) · [1-hour cache and other tools](benchmarks/compare/README.md#live) · [Coding agents](benchmarks/agents/README.md#live)
-
 ### The longer users are away, the more it saves
 
 ![Modeled cost per 1,000 messages of the same document chats, for users back after 30 seconds, 4 minutes and 30 minutes. Whole history on the default cache: $34.1, $143.3 and $286.2. Caching alone at its best: $27.6, $37.2 and $107.7. compache: $19.4, $24.1 and $32.1, which is 43%, 83% and 89% less than the default cache and 30%, 35% and 70% less than caching alone](docs/assets/breaks-cost.svg)
