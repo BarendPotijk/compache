@@ -290,13 +290,11 @@ def _steps(name: str, rows, counts: list[int], cut: bool) -> list[dict]:
     """
     made, seen = [], 0
     for row in rows:
-        started, ended, results, size, output, needs, counted, thought = [
-            *row,
-            *[None] * (8 - len(row)),
-        ][:8]
+        values: list[Any] = [*row, *[None] * (8 - len(row))]
+        started, ended, results, size, output, needs, counted, thought = values[:8]
         # An application may have dropped results while its turn went on.
         seen = min(max(seen, results), counts[-1])
-        step = {
+        step: dict[str, Any] = {
             "started_at": started,
             "ended_at": max(ended, started),
             "results": seen,
