@@ -4,15 +4,19 @@
     python scripts/figures.py              # every figure
     python scripts/figures.py breaks thread   # some of: headline, growth, keep, requests, breaks, agents, sessions, thread, openclaw, preview, live, compare, tools, workflow, billed
 
-Each writes docs/assets/<file>.svg, as named in `FIGURES`. Every figure paints its own
-surface and, but for `preview`, carries a light and a dark palette, so it reads on
-either GitHub theme.
+Each writes docs/assets/<file>.svg, as named in `FIGURES`.
 
-The README's figures and `thread` are plots, drawn with `plot()`: monospace type, square
-and hatched bars, no card and no title inside, and the caption under the plot. The others
-are cards, drawn with `svg()` in the calculator's palette and typeface. `PLOT` also styles
-the class names the cards use, so a card becomes a plot by dropping its title and calling
-`plot()`.
+But for `preview`, every figure is drawn with `figure()` and looks the same: 760 wide,
+Instrument Sans with IBM Plex Mono for the small capitals and the axes, grey marks and
+one blue for compache, no card and no title inside. Under the drawing stand a caption
+in italics and, in small monospace, where the numbers come from. The typefaces are
+embedded, as scripts/figure_fonts.py cut them, so a figure is set in them wherever it is
+shown. A figure paints its own ground, the colour of GitHub's page, and carries a light
+and a dark palette, so it reads on either GitHub theme. `preview` is the calculator's
+link preview, in the calculator's palette.
+
+Text is laid out by the widths in docs/assets/fonts/metrics.json. A character that file
+does not have is a KeyError: add it to `CHARACTERS` in scripts/figure_fonts.py.
 
 Where the data comes from:
     policy-grid.json   python benchmarks/docchat/run.py grid --data <fast> <mixed> <slow> --output ...
@@ -33,10 +37,10 @@ Where the data comes from:
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import sys
-import textwrap
 from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 from pathlib import Path
@@ -44,40 +48,206 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "docs" / "assets"
 DATA = ASSETS / "data"
+FONTS = ASSETS / "fonts"
+WIDTH = 760
 
-STYLE = """
-text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:12px;fill:#0b0b0b}
-.surface{fill:#fcfcfb;stroke:rgba(11,11,11,.1)}
-.t2{fill:#52514e}.tm{fill:#898781}.b{font-weight:600}.h{font-size:13px;font-weight:600}.big{font-size:15px;font-weight:600}
-.grid{stroke:#e1e0d9}.axis{stroke:#c3c2b7}.box{fill:none;stroke:#c3c2b7}
-.c{fill:#2a78d6}.cs{stroke:#2a78d6}.n{fill:#898781}.ns{stroke:#898781}.o{fill:#eb6834}.os{stroke:#eb6834}
-.cell{fill:#e1e0d9}.ring{stroke:#fcfcfb;stroke-width:2}.line{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.arc{fill:none;stroke-width:1.75;stroke-linecap:round}
-@media (prefers-color-scheme:dark){
-text{fill:#f0efec}.surface{fill:#1a1a19;stroke:rgba(255,255,255,.1)}.t2{fill:#c3c2b7}
-.grid{stroke:#2c2c2a}.axis{stroke:#383835}.box{stroke:#52514e}
-.c{fill:#3987e5}.cs{stroke:#3987e5}.o{fill:#d95926}.os{stroke:#d95926}
-.cell{fill:#383835}.ring{stroke:#1a1a19}
+# Each colour, light and dark. A mark takes one as its class, a line as `<name>-s`.
+COLOURS = {
+    "ground": ("#ffffff", "#0d1117"),  # GitHub's page
+    "surface": ("#fffefa", "#181d26"),
+    "sunken": ("#f1f0ea", "#212836"),
+    "hair": ("#dddcd4", "#303846"),
+    "ink": ("#101521", "#edf0f5"),
+    "ink2": ("#526073", "#abb4c2"),
+    "faint": ("#7c8798", "#818da0"),
+    "accent": ("#2450ff", "#8fa3ff"),
+    "wash": ("#edf2ff", "#222b43"),
+    "mid": ("#8ea5e8", "#5d72c4"),
+    "read": ("#cdd7fb", "#323f6e"),
+    "grey": ("#c9ccd3", "#454e5d"),
+    "grey2": ("#8c93a0", "#7d8796"),
+    "break": ("#c45535", "#e08b72"),
 }
-"""
+A, INK, INK2, HAIR, GREY, GREY2, BRK, SURF, SUNK, WASH, GROUND = (
+    "accent",
+    "ink",
+    "ink2",
+    "hair",
+    "grey",
+    "grey2",
+    "break",
+    "surface",
+    "sunken",
+    "wash",
+    "ground",
+)
+
+# Each class of text: its face, weight, size, tracking in em, whether its figures are tabular, and its colour.
+TYPE = {
+    "t": ("sans", 400, 14, 0, False, "ink"),
+    "tb": ("sans", 600, 14, 0, False, "ink"),
+    "t13": ("sans", 400, 13, 0, False, "ink"),
+    "t13b": ("sans", 600, 13, 0, False, "ink"),
+    "l": ("sans", 400, 12.5, 0, False, "ink2"),
+    "s": ("sans", 400, 11.5, 0, False, "faint"),
+    "v": ("sans", 500, 12.5, 0, True, "ink"),
+    "v13": ("sans", 600, 13.5, 0, True, "ink"),
+    "big": ("sans", 600, 19, 0, True, "ink"),
+    "pn": ("sans", 600, 11, 0, False, "ink"),
+    "m": ("mono", 400, 10, 0.09, False, "faint"),
+    "ax": ("mono", 400, 10.5, 0, False, "faint"),
+    "cap": ("italic", 400, 14, 0, False, "ink2"),
+    "src": ("mono", 400, 10.5, 0.02, False, "faint"),
+}
+SANS = '"Instrument Sans",Inter,system-ui,-apple-system,"Segoe UI",sans-serif'
+MONO = (
+    '"Compache Figure Mono","IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace'
+)
+METRICS = json.loads((FONTS / "metrics.json").read_text("utf-8"))
 
 
-def svg(width, height, title, description, body):
+def stylesheet():
+    def face(family, file, how=""):
+        font = base64.b64encode((FONTS / file).read_bytes()).decode("ascii")
+        return f'@font-face{{font-family:"{family}";{how}src:url(data:font/woff2;base64,{font}) format("woff2")}}'
+
+    rules = [
+        face("Instrument Sans", "sans.woff2", "font-weight:400 600;"),
+        face(
+            "Instrument Sans",
+            "sans-italic.woff2",
+            "font-style:italic;font-weight:400;",
+        ),
+        face("Compache Figure Mono", "mono.woff2"),
+        f"text{{font-family:{SANS}}}",
+        ".halo{paint-order:stroke;stroke-width:5px;stroke-linejoin:round}",
+    ]
+    for name, (kind, weight, size, tracking, tabular, _) in TYPE.items():
+        rule = f"font-size:{size:g}px"
+        rule += f";font-family:{MONO}" if kind == "mono" else ""
+        rule += ";font-style:italic" if kind == "italic" else ""
+        rule += f";font-weight:{weight}" if weight != 400 else ""
+        rule += f";letter-spacing:{tracking:g}em" if tracking else ""
+        rule += ";font-variant-numeric:tabular-nums" if tabular else ""
+        rules.append(f".{name}{{{rule}}}")
+    for mode in (0, 1):
+        tones = [
+            ",".join(f".{name}" for name, kind in TYPE.items() if kind[5] == colour)
+            + f"{{fill:{both[mode]}}}"
+            for colour, both in COLOURS.items()
+            if any(kind[5] == colour for kind in TYPE.values())
+        ]
+        tones += [
+            f".{colour}{{fill:{both[mode]}}}.{colour}-s{{stroke:{both[mode]}}}"
+            for colour, both in COLOURS.items()
+        ]
+        rules.append(
+            "".join(tones)
+            if mode == 0
+            else "@media (prefers-color-scheme:dark){" + "".join(tones) + "}"
+        )
+    return "".join(rules)
+
+
+STYLE = stylesheet()
+
+
+def wide(content, cls="l"):
+    """The width of a line of text in one of the classes of `TYPE`."""
+    kind, weight, size, tracking, tabular, _ = TYPE[cls.split()[0]]
+    face = METRICS[
+        {"sans": f"sans-{weight}", "italic": "sans-italic", "mono": "mono"}[kind]
+    ]
+    content = str(content)
+    units = sum(
+        face["tabular"] if tabular and c.isdigit() else face["characters"][c]
+        for c in content
+    )
+    return size * (units / 1000 + tracking * len(content))
+
+
+def wrap(sentence, cls):
+    """A caption as lines that fit under a figure, with room for a typeface that runs wider."""
+    lines = [""]
+    for word in sentence.split():
+        longer = f"{lines[-1]} {word}".strip()
+        if lines[-1] and wide(longer, cls) > WIDTH * 0.96:
+            lines.append(word)
+        else:
+            lines[-1] = longer
+    return [line for line in lines if line]
+
+
+def figure(height, title, description, body, caption, source=""):
+    """A figure: the drawing, under it a caption in italics, and under that where the numbers come from."""
+    under, at = [], height + 4
+    for row in wrap(caption, "cap"):
+        at += 20
+        under.append(tx(0, at, row, "cap"))
+    for i, row in enumerate(wrap(source, "src")):
+        at += 16 if i else 22
+        under.append(tx(0, at, row, "src"))
+    tall = round(at + 8)
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-        f'viewBox="0 0 {width} {height}" role="img" aria-labelledby="t d">\n'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{tall}" '
+        f'viewBox="0 0 {WIDTH} {tall}" role="img" aria-labelledby="t d">\n'
         f'<title id="t">{escape(title)}</title>\n<desc id="d">{escape(description)}</desc>\n'
         f"<style>{STYLE}</style>\n"
-        f'<rect class="surface" x=".5" y=".5" width="{width - 1}" height="{height - 1}" rx="10"/>\n'
-        + "\n".join(body)
+        f'<rect class="ground" width="{WIDTH}" height="{tall}"/>\n'
+        + "\n".join(body + under)
         + "\n</svg>\n"
     )
 
 
-def text(x, y, content, cls="", anchor="start"):
-    cls = f' class="{cls}"' if cls else ""
+def tx(x, y, content, cls="l", anchor="start"):
+    reach = wide(content, cls)
+    start = x - {"start": 0, "middle": reach / 2, "end": reach}[anchor]
+    if start < -1 or start + reach > WIDTH + 1:
+        raise ValueError(f"{content!r} runs from {start:.0f} to {start + reach:.0f}")
     anchor = f' text-anchor="{anchor}"' if anchor != "start" else ""
-    return f'<text x="{x:.1f}" y="{y:.1f}"{cls}{anchor}>{escape(str(content))}</text>'
+    return f'<text class="{cls}" x="{x:.1f}" y="{y:.1f}"{anchor}>{escape(str(content))}</text>'
+
+
+def rect(x, y, width, height, fill, rx=2, stroke=None, dash=False, thick=1.25):
+    look = f'class="{fill}{f" {stroke}-s" if stroke else ""}"'
+    if stroke:
+        look += f' stroke-width="{thick:g}"' + (' stroke-dasharray="3 3"' * dash)
+    return (
+        f'<rect {look} x="{x:.1f}" y="{y:.1f}" width="{max(width, 0):.1f}" '
+        f'height="{max(height, 0):.1f}" rx="{rx:g}"/>'
+    )
+
+
+def line(x1, y1, x2, y2, colour=HAIR, thick=1, dash=False):
+    look = (f' stroke-width="{thick:g}"' if thick != 1 else "") + (
+        ' stroke-dasharray="4 3"' * dash
+    )
+    return f'<line class="{colour}-s"{look} x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}"/>'
+
+
+def dot(x, y, colour=A, r=4.5):
+    """A point, with a ring in the colour of the ground that sets it off from what it lies on."""
+    return f'<circle class="{colour} ground-s" stroke-width="2" cx="{x:.1f}" cy="{y:.1f}" r="{r:g}"/>'
+
+
+def curve(points, colour, thick=2):
+    """A line through `points`."""
+    path = " ".join(f"{x:.1f},{y:.1f}" for x, y in points)
+    return f'<polyline class="{colour}-s" fill="none" stroke-width="{thick:g}" stroke-linejoin="round" points="{path}"/>'
+
+
+def chips(items, y, x=0.0):
+    """A legend in one row: a small mark and a name for each. A third item, "dot", makes the mark round."""
+    out = []
+    for colour, label, *shape in items:
+        out += [
+            dot(x + 6, y - 4, colour, 5) if shape else rect(x, y - 10, 12, 12, colour),
+            tx(x + 18, y, label),
+        ]
+        x += 18 + wide(label) + 18
+    if x - 18 > WIDTH:
+        raise ValueError(f"the legend at {y} is {x - 18:.0f} wide")
+    return out
 
 
 def dollars(value):
@@ -86,78 +256,6 @@ def dollars(value):
 
 def away(seconds):
     return f"{seconds} seconds" if seconds < 120 else f"{seconds // 60} minutes"
-
-
-# -- figures drawn as plots ---------------------------------------------------
-
-PLOT = """
-text{font-family:"IBM Plex Mono",ui-monospace,"SF Mono","DejaVu Sans Mono",Menlo,monospace;font-size:11px;fill:#302f2b}
-.surface{fill:#fff}.s{font-size:10.5px}.s,.t2{fill:#5f5d57}.tm{fill:#96938b}
-.h,.k{font-weight:500}.b{font-weight:600}.h{font-size:11.5px}.k{font-size:12px}.cap{font-size:11.5px;fill:#5f5d57}
-.u{font-size:10px;font-weight:500;letter-spacing:1.2px;fill:#5f5d57}
-.grid{stroke:#e3e1db}.axis{stroke:#96938b}.box{fill:none;stroke:#96938b}
-.c{fill:#2448ff}.cs{stroke:#2448ff}.n{fill:#c0beba}.ns,.gs{stroke:#96938b}.o,.ink{fill:#302f2b}.os,.inks{stroke:#302f2b}
-.cell{fill:#e3e1db}.hs{stroke:#a5a49f;stroke-width:1.2}.dg{fill:#5f5d57}.ring{stroke:#fff;stroke-width:1.5}
-.line,.ln{fill:none;stroke-linejoin:round;stroke-linecap:round}.line{stroke-width:1.5}
-.arc{fill:none;stroke-width:1.4;stroke-linecap:round}
-.halo{paint-order:stroke;stroke:#fff;stroke-width:6px;stroke-linejoin:round}
-@media (prefers-color-scheme:dark){
-text{fill:#ece9e2}.surface{fill:#0d1117}.s,.t2,.u,.cap{fill:#b5b2aa}.tm{fill:#8a877f}
-.grid{stroke:#2b2a27}.axis,.ns,.gs,.box{stroke:#8a877f}.c{fill:#5b7bff}.cs{stroke:#5b7bff}.n{fill:#55534e}
-.o,.ink{fill:#ece9e2}.os,.inks{stroke:#ece9e2}.cell{fill:#33322e}.hs{stroke:#7a7872}.dg{fill:#b5b2aa}.ring,.halo{stroke:#0d1117}
-}
-"""
-
-
-def plot(width, height, title, description, caption, body, top=0, size=None, margin=0):
-    """A figure as a plot: no card and no title inside, and its caption under it.
-
-    The surface is the colour of GitHub's page in either theme and has no edge, so on
-    GitHub it is not seen. It is still painted, so that the figure can be read where
-    the page's theme and the reader's differ. `top` cuts that many pixels off the top,
-    where an older figure had its title. `size` sets the type size of such a figure,
-    whose layout was measured for a narrower typeface. `margin` is where its marks begin.
-    """
-    foot = height + 16
-    lines = [text(margin, foot + 17 * i, line, "cap") for i, line in enumerate(caption)]
-    tall = foot - top + 17 * len(caption) - 6
-    smaller = f"text{{font-size:{size}px}}.cap{{font-size:11.5px}}" if size else ""
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{tall}" '
-        f'viewBox="0 {top} {width} {tall}" role="img" aria-labelledby="t d">\n'
-        f'<title id="t">{escape(title)}</title>\n<desc id="d">{escape(description)}</desc>\n'
-        f"<style>{PLOT}{smaller}</style>\n"
-        '<defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
-        '<line class="hs" x1="0" y1="0" x2="0" y2="5"/></pattern></defs>\n'
-        f'<rect class="surface" y="{top}" width="{width}" height="{tall}"/>\n'
-        + "\n".join(body + lines)
-        + "\n</svg>\n"
-    )
-
-
-def upright(x, y, content):
-    """The title of a y axis: one line of text turned a quarter, read from below."""
-    return f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="middle" transform="rotate(-90 {x:.1f} {y:.1f})">{escape(str(content))}</text>'
-
-
-def square(x, y, wide, tall, kind):
-    """A bar with square corners: "hatch" fills it with the hatch pattern, anything else is the class of its fill."""
-    look = 'fill="url(#hatch)" class="gs"' if kind == "hatch" else f'class="{kind}"'
-    return f'<rect {look} x="{x:.1f}" y="{y:.1f}" width="{max(wide, 1):.1f}" height="{tall:.1f}" rx="1"/>'
-
-
-def key(entries, y=4):
-    """A legend in one row: a small square and a name for each kind of bar."""
-    out, x = [], 1
-    for kind, label in entries:
-        out += [square(x, y, 11, 11, kind), text(x + 18, y + 9.5, label)]
-        x += 18 + 6.7 * len(label) + 26
-    return out
-
-
-def wrap(sentence):
-    """A caption as lines that fit under a figure 760 wide, in the widest of the typefaces it may fall back to."""
-    return textwrap.wrap(sentence, 104)
 
 
 def money(value):
@@ -203,7 +301,8 @@ def headline(data):
     panels = [
         (
             "Chatbot",
-            "a document chat, per 1,000 messages",
+            "a document chat",
+            "$ per 1,000 messages",
             billed("No policy"),
             billed("Fitted on past traces"),
             f"{right[0]} of {answers['turns']} strictly graded answers right without, {right[1]} with",
@@ -211,70 +310,50 @@ def headline(data):
         (
             "Coding agent",
             f"a {len(task['runs'][0]['curve'])}-prompt task in Claude Code",
+            "$ per task",
             spent("none"),
             spent("compache"),
             f"{passed('none')} tests passed without, {passed('compache')} with",
         ),
     ]
-    units = ("$ per 1,000 messages", "$ per task")
-    top, base = 46, 232
-    body = key([("hatch", "Without"), ("c", "With compache")])
+    base, tall, thick = 236, 150, 64
     # Without compache the application and the agent already cache: the saving is on top of that.
     billing = (
         f"Billed by the provider on {answers['model']}, prompt caching on in every run."
     )
-    said, caption = [], [billing]
-    for i, (name, what, before, after, held) in enumerate(panels):
-        x0, wide = 78 + i * 380, 250
+    body, said, caption = [], [], []
+    for i, (name, what, unit, before, after, held) in enumerate(panels):
+        x0 = i * 400
         was, now = (
             f"${v.quantize(Decimal('0.01'), ROUND_HALF_UP)}" for v in (before, after)
         )
-        step = stride(float(before), 4)
-        places = max(0, -Decimal(str(step)).adjusted())
-        ticks = [step * j for j in range(int(-(-float(before) // step)) + 1)]
-        per = (base - top) / ticks[-1]
-        for tick in ticks:
-            at = base - tick * per
-            if tick:
-                body.append(
-                    f'<line class="grid" x1="{x0}" x2="{x0 + wide}" y1="{at:.1f}" y2="{at:.1f}"/>'
-                )
-            body.append(
-                text(
-                    x0 - 10, at + 4, f"${tick:.{places}f}" if tick else "$0", "", "end"
-                )
-            )
         body += [
-            upright(x0 - 52, (top + base) / 2, units[i]),
-            f'<line class="inks" stroke-width="1.5" x1="{x0}" x2="{x0 + wide}" y1="{base}" y2="{base}"/>',
+            tx(x0, 12, name.upper(), "m"),
+            tx(x0, 32, what[0].upper() + what[1:], "t13b"),
+            tx(x0, 48, unit),
+            line(x0, base, x0 + 340, base, GREY2),
         ]
-        for k, (kind, value, label) in enumerate(
-            (("hatch", before, was), ("c", after, now))
+        for k, (colour, value, label, side) in enumerate(
+            ((GREY2, before, was, "without"), (A, after, now, "with compache"))
         ):
-            x, at = x0 + wide / 2 - 44 + k * 50, base - float(value) * per
+            x, at = x0 + 14 + k * (thick + 18), base - float(value / before) * tall
             body += [
-                square(x, at, 38, base - at, kind),
-                text(x + 19, at - 7, label, "", "middle"),
+                rect(x, at, thick, base - at, colour, 3),
+                tx(x + thick / 2, at - 8, label, "v13", "middle"),
+                tx(x + thick / 2, base + 17, side, "s", "middle"),
             ]
-        body += [
-            text(x0 + wide / 2, base + 22, name, "k", "middle"),
-            text(
-                x0 + wide / 2,
-                base + 39,
-                f"{1 - after / before:.0%} less",
-                "k c",
-                "middle",
-            ),
-        ]
+        body.append(
+            tx(x0 + 340, base - 62, f"{1 - after / before:.0%} less", "big", "end")
+        )
         said.append(f"{name}, {what}: {was} without, {now} with, {held}")
         caption.append(f"{name}, {what}: {held}.")
-    return plot(
-        760,
-        base + 46,
+    return figure(
+        base + 26,
         "The same work for a lower bill",
         f"{billing} {'. '.join(said)}.",
-        caption,
         body,
+        " ".join(caption),
+        billing,
     )
 
 
@@ -284,12 +363,10 @@ def headline(data):
 def growth(data):
     """One line per side: what each turn of a growing chat costs, with the bill of the whole chat at its end."""
     sides, turns = data["sides"], data["turns"]
-    width, left, right, top, base = 760, 62, 490, 14, 232
+    left, right, top, base = 44, 500, 28, 232
     highest = max(max(side["per_turn"]) for side in sides)
     step = stride(highest, 5.5)
     ceiling = step * -(-highest // step)
-    # One dot per turn and per half tick, so that every tick of either axis lies on a dot.
-    dx, dy = (right - left) / (turns - 1), (base - top) / round(ceiling / step) / 2
 
     def x(turn):
         return left + (turn - 1) / (turns - 1) * (right - left)
@@ -298,64 +375,54 @@ def growth(data):
         return base - value / ceiling * (base - top)
 
     first, last = sides[0]["per_turn"][0], sides[0]["per_turn"][-1]
-    body = [
-        f'<pattern id="grid" x="{left - dx / 2:.2f}" y="{top - dy / 2:.2f}" width="{dx:.2f}" height="{dy:.2f}" '
-        f'patternUnits="userSpaceOnUse"><circle class="dg" cx="{dx / 2:.2f}" cy="{dy / 2:.2f}" r=".75"/></pattern>',
-        f'<rect fill="url(#grid)" x="{left - 2}" y="{top - 2}" width="{right - left + 4}" height="{base - top + 4}"/>',
-    ]
+    body = [tx(0, 12, "COST OF A TURN", "m")]
     places = max(2, -Decimal(str(step)).adjusted())
     for j in range(round(ceiling / step) + 1):
-        body.append(
-            text(left - 10, y(j * step) + 4, f"${j * step:.{places}f}", "", "end")
-        )
-    for turn in (1, *range(5, turns + 1, 5)):
-        body.append(text(x(turn), base + 18, turn, "", "middle"))
-    body += [
-        f'<line class="inks" stroke-width="1.5" x1="{left}" x2="{right}" y1="{base}" y2="{base}"/>',
-        upright(left - 50, (top + base) / 2, "Cost of a turn"),
-        text(right, base + 36, "Turn", "", "end"),
-    ]
-    tones = {
-        "everything": ("inks", 1.4),
-        "openclaw": ("gs", 1.4),
-        "compache": ("cs", 2),
-    }
-    said, free = [], float("-inf")
-    for side in sides:
-        cls, thick = tones[side["id"]]
-        path = " ".join(
-            f"{x(k):.1f},{y(v):.1f}" for k, v in enumerate(side["per_turn"], 1)
-        )
-        body.append(
-            f'<polyline class="ln {cls}" stroke-width="{thick}" points="{path}"/>'
-        )
-    # A label at the end of each line, highest first, moved apart where two would touch.
-    for side in sorted(sides, key=lambda s: -s["per_turn"][-1]):
-        end, ours = y(side["per_turn"][-1]), side["id"] == "compache"
-        body.append(
-            f'<rect class="c" x="{right - 5}" y="{end - 5:.1f}" width="10" height="10" rx="1.5"/>'
-            if ours
-            else f'<circle class="{"ink" if side["id"] == "everything" else "tm"} ring" cx="{right}" cy="{end:.1f}" r="4"/>'
-        )
-        place = max(end + 1, free + 34)
-        free = place
+        at = y(j * step)
         body += [
-            text(right + 16, place, side["name"], "k"),
-            text(right + 16, place + 15, f"${side['total']:.2f} for the chat", "s"),
+            line(left, at, right, at),
+            tx(left - 8, at + 4, f"${j * step:.{places}f}", "ax", "end"),
+        ]
+    for turn in (1, *range(5, turns + 1, 5)):
+        body.append(tx(x(turn), base + 18, turn, "ax", "middle"))
+    body.append(tx((left + right) / 2, base + 38, "turn of the chat", "l", "middle"))
+    tones = {"everything": INK, "openclaw": GREY2, "compache": A}
+    for side in sides:
+        body.append(
+            curve(
+                [(x(k), y(v)) for k, v in enumerate(side["per_turn"], 1)],
+                tones[side["id"]],
+            )
+        )
+    # A label at the end of each line, highest first, moved apart where two would touch
+    # and up where the lowest would reach the axis.
+    ranked = sorted(sides, key=lambda s: -s["per_turn"][-1])
+    places, free = [], float("-inf")
+    for side in ranked:
+        free = max(y(side["per_turn"][-1]) + 4, free + 32)
+        places.append(free)
+    free = base - 17
+    for k in reversed(range(len(places))):
+        places[k] = free = min(places[k], free)
+        free -= 32
+    said = []
+    for side, place in zip(ranked, places):
+        body += [
+            dot(right, y(side["per_turn"][-1]), tones[side["id"]]),
+            tx(right + 14, place, side["name"], "t13b"),
+            tx(right + 14, place + 15, f"${side['total']:.2f} for the chat", "s"),
         ]
         said.append(f"{side['name']} ${side['total']:.2f} for the chat")
-    return plot(
-        width,
-        base + 44,
+    return figure(
+        base + 46,
         "What each turn costs as a chat grows",
         f"Modeled cost of each turn of a {turns}-turn chat on {data['model']}. With the whole history and prompt caching "
         f"a turn goes from ${first:.2f} to ${last:.2f}. " + ". ".join(said) + ".",
-        wrap(
-            f"Modeled: a {turns}-turn chat on {data['model']} with {data['retrieved_tokens'] / 1000:.0f}k tokens of retrieved text per "
-            f"turn, users back after {data['away_minutes']:g} minutes at the median. Mean of {data['chats']} chats at list prices. "
-            "No product or provider is run."
-        ),
         body,
+        f"What each turn of a {turns}-turn chat costs, with the bill of the whole chat at the end of its line.",
+        f"Modeled: a {turns}-turn chat on {data['model']} with {data['retrieved_tokens'] / 1000:.0f}k tokens of retrieved text per "
+        f"turn, users back after {data['away_minutes']:g} minutes at the median. Mean of {data['chats']} chats at list prices. "
+        "No product or provider is run.",
     )
 
 
@@ -366,94 +433,75 @@ def keep(data):
     """A lane per kind of part: what a turn adds of it, how far back later turns reached for it, and its window."""
     names = {"input": "Questions", "retrieval": "Retrieved text", "output": "Answers"}
     kinds = data["kinds"]
-    width, height = 880, 398
-    top, lane = 114, 62
-    bars, strip, labels = 138, 398, 734
-    base = top + lane * len(kinds) - 8
+    bars, strip, end, lane, first = 124, 336, 636, 62, 52
+    base = first + lane * (len(kinds) - 1) + 38
     most = max(kind["tokens"] for kind in kinds)
     furthest = max(int(n) for kind in kinds for n in kind["turns_back"])
-    unit = (labels - 24 - strip) / furthest
+    unit = (end - strip) / furthest
 
     def x(turns_back):
         return strip + (turns_back - 0.5) * unit
 
     body = [
-        "<style>.win{fill:#2448ff;opacity:.13}"
-        "@media (prefers-color-scheme:dark){.win{fill:#5b7bff;opacity:.24}}</style>",
-        text(bars, top - 30, "What a turn adds", "h"),
-        text(strip, top - 30, "How far back later turns reached for it", "h"),
-        f'<line class="axis" x1="{bars}" x2="{bars}" y1="{top - 14}" y2="{base}"/>',
-        f'<line class="axis" x1="{strip}" x2="{labels - 24}" y1="{base}" y2="{base}"/>',
+        tx(bars, 12, "WHAT A TURN ADDS", "m"),
+        tx(strip, 12, "HOW FAR BACK LATER TURNS REACHED FOR IT", "m"),
+        line(strip, base, end, base),
     ]
     for n in range(1, furthest + 1, 2):
-        body.append(text(x(n), base + 18, n, "tm", "middle"))
-    body.append(
-        text((strip + labels - 24) / 2, base + 38, "Turns back", "t2", "middle")
-    )
+        body.append(tx(x(n), base + 18, n, "ax", "middle"))
+    body.append(tx((strip + end) / 2, base + 38, "turns back", "l", "middle"))
     said = []
     for i, kind in enumerate(kinds):
-        middle, kept = top + i * lane + 16, kind["keep_turns"]
+        middle, kept = first + i * lane, kind["keep_turns"]
         length = max(2.0, kind["tokens"] / most * 96)
         body += [
-            text(bars - 12, middle + 4, names[kind["kind"]], "b", "end"),
-            f'<rect class="n" x="{bars}" y="{middle - 11}" width="{length:.1f}" height="22" '
-            f'rx="1"/>',
-            text(bars + length + 9, middle - 3, f"{kind['tokens']:,} tokens", "t2"),
-            text(
+            tx(0, middle + 5, names[kind["kind"]], "tb"),
+            rect(bars, middle - 11, length, 22, GREY2, min(3, length / 2)),
+            tx(bars + length + 9, middle - 2, f"{kind['tokens']:,} tokens", "v"),
+            tx(
                 bars + length + 9,
-                middle + 12,
+                middle + 13,
                 f"{kind['share']:.0%} of the history",
-                "tm",
+                "s",
             ),
-            f'<rect class="win" x="{strip}" y="{middle - 19}" width="{kept * unit:.1f}" height="38" rx="1"/>',
-            text(
-                labels,
-                middle + 4,
+            rect(strip, middle - 29, kept * unit, 50, WASH, 3, A, thick=1.1),
+            tx(
+                end + 16,
+                middle + 5,
                 f"keep {kept} turn{'' if kept == 1 else 's'}",
-                "h",
+                "t13b",
             ),
         ]
         for turns_back, count in kind["turns_back"].items():
             inside = int(turns_back) <= kept
             radius = 3.2 + 2.6 * count**0.5
-            body.append(
-                f'<circle class="{"c" if inside else "o"} ring" cx="{x(int(turns_back)):.1f}" cy="{middle}" '
-                f'r="{radius:.1f}"/>'
-            )
-            body.append(
-                text(x(int(turns_back)), middle - radius - 5, count, "tm", "middle")
-            )
+            body += [
+                dot(x(int(turns_back)), middle, A if inside else INK, radius),
+                tx(x(int(turns_back)), middle - radius - 5, count, "s", "middle"),
+            ]
         reach = ", ".join(f"{c} at {n}" for n, c in kind["turns_back"].items())
         said.append(
             f"{names[kind['kind']]}: {kind['tokens']:,} tokens a turn, {kind['share']:.0%} of the history, "
             f"kept for {kept} turn{'' if kept == 1 else 's'}, needed from turns back: {reach}"
         )
-    foot = base + 64
-    body += [
-        f'<rect class="win" x="24" y="{foot - 10}" width="22" height="12" rx="1"/>',
-        text(52, foot, "kept window", "t2"),
-        f'<circle class="c" cx="150" cy="{foot - 4}" r="5"/>',
-        text(161, foot, "inside: still in the request", "t2"),
-        f'<circle class="o" cx="346" cy="{foot - 4}" r="5"/>',
-        text(357, foot, "outside: trimmed, fetched back when needed", "t2"),
-        text(646, foot, "11", "tm", "middle"),
-        text(659, foot, "number of turns that far back", "t2"),
-    ]
-    return plot(
-        width,
-        height - 28,
+    body += chips(
+        [
+            (A, "needed part inside the kept window: still in the request", "dot"),
+            (INK, "outside: trimmed, fetched back when needed", "dot"),
+        ],
+        base + 66,
+    )
+    return figure(
+        base + 76,
         "Fit 1: what to keep when compacting",
         f"On the {data['threads']} sample chats. " + ". ".join(said) + ".",
-        wrap(
-            f"Fit 1, what to keep when compacting. The {data['threads']} sample chats that ship with compache: "
-            f"{data['turns']} labelled turns, {data['turns_needing_history']} of them needed something from an earlier turn. "
-            f"With these windows {data['in_view']:.0%} of those {data['turns_needing_history']} turns still have it in the request. "
-            "The rest fetch it back, and that call is in the cost."
-        ),
         body,
-        top=56,
-        size=10,
-        margin=24,
+        "For each kind of content: what a turn adds, how far back later turns reached for it, and the window the "
+        "fit keeps. The number over a dot is how many turns reached that far back.",
+        f"The {data['threads']} sample chats that ship with compache: "
+        f"{data['turns']} labelled turns, {data['turns_needing_history']} of them needed something from an earlier turn. "
+        f"With these windows {data['in_view']:.0%} of those {data['turns_needing_history']} turns still have it in the request. "
+        "The rest fetch it back, and that call is in the cost.",
     )
 
 
@@ -464,11 +512,10 @@ def requests(data):
     """Two panels over one chat: how long each return took and what it found, and what the request then held."""
     turns = data["turns"]
     count, minutes = len(turns), data["cache_seconds"] / 60
-    width, height = 880, 530
-    left, right = 62, 104
-    span = (width - left - right) / count
-    upper, pause = 230, 96
-    lower, tokens = 452, 150
+    left, right = 44, 650
+    span = (right - left) / count
+    upper, pause = 124, 96
+    lower, tokens = 316, 140
     waits = [t["minutes_since"] or 0 for t in turns]
     wait_step = stride(max(waits), 3.5)
     wait_top = wait_step * -(-max(waits) // wait_step)
@@ -478,191 +525,133 @@ def requests(data):
         return left + (i + 0.5) * span
 
     def state(i):
-        # A return that found the cache expired, one a ping had kept it warm for, or one inside its lifetime.
+        # A return inside the cache's lifetime, one a ping had kept the cache warm for, or one that found it expired.
         t = turns[i]
-        return "o" if t["cache"] == "cold" else "c" if t["pings_before"] else "n"
-
-    counted = {s: sum(state(i) == s for i in range(1, count)) for s in "nco"}
-    body = [
-        "<style>.cut{fill:#302f2b;opacity:.06}@media (prefers-color-scheme:dark){.cut{fill:#ece9e2;opacity:.1}}</style>",
-    ]
-    at = 24
-    for cls, label in (
-        ("n", f"within {minutes:g} minutes: cache still warm ({counted['n']} turns)"),
-        ("c", f"longer pause: a ping kept it warm ({counted['c']})"),
-        ("o", f"cache expired: the history is cut ({counted['o']})"),
-    ):
-        body.append(
-            f'<rect class="{cls}" x="{at}" y="66" width="10" height="10" rx="1"/>'
+        return (
+            GREY
+            if t["cache"] != "cold" and not t["pings_before"]
+            else A
+            if t["cache"] != "cold"
+            else BRK
         )
-        body.append(text(at + 16, 75.5, label, "t2"))
-        at += 6.1 * len(label) + 40
-    for i in range(count):
-        if state(i) == "o":
-            body.append(
-                f'<rect class="cut" x="{left + i * span:.1f}" y="{upper - pause - 8}" width="{span:.1f}" '
-                f'height="{lower - upper + pause + 8}"/>'
-            )
+
+    counted = {s: sum(state(i) == s for i in range(1, count)) for s in (GREY, A, BRK)}
+    body = [
+        rect(
+            left + i * span, upper - pause - 8, span, lower - upper + pause + 8, SUNK, 0
+        )
+        for i in range(count)
+        if state(i) == BRK
+    ]
     # How long the user was away, against the cache lifetime.
-    body.append(
-        text(left - 38, upper - pause - 16, "Minutes since the previous request", "h")
-    )
+    body.append(tx(0, 12, "MINUTES SINCE THE PREVIOUS REQUEST", "m"))
     for j in range(round(wait_top / wait_step) + 1):
         level = upper - j * wait_step / wait_top * pause
-        body.append(
-            f'<line class="{"grid" if j else "axis"}" x1="{left}" x2="{width - right}" y1="{level:.1f}" y2="{level:.1f}"/>'
-        )
-        body.append(text(left - 9, level + 4, f"{j * wait_step:g}", "tm", "end"))
+        body += [
+            line(left, level, right, level, HAIR if j else GREY2),
+            tx(left - 8, level + 4, f"{j * wait_step:g}", "ax", "end"),
+        ]
     thick = min(20, span * 0.62)
     for i, wait in enumerate(waits):
-        if i == 0:
-            continue
-        tall = max(1.5, min(wait, wait_top) / wait_top * pause)
-        r = min(1.0, tall / 2)
-        body.append(
-            f'<path class="{state(i)}" d="M{x(i) - thick / 2:.1f},{upper} v-{tall - r:.1f} a{r:.1f},{r:.1f} 0 0 1 '
-            f'{r:.1f},-{r:.1f} h{thick - 2 * r:.1f} a{r:.1f},{r:.1f} 0 0 1 {r:.1f},{r:.1f} v{tall - r:.1f} z"/>'
-        )
+        if i:
+            tall = max(1.5, min(wait, wait_top) / wait_top * pause)
+            body.append(
+                rect(
+                    x(i) - thick / 2,
+                    upper - tall,
+                    thick,
+                    tall,
+                    state(i),
+                    min(2, tall / 2),
+                )
+            )
     limit = upper - minutes / wait_top * pause
     body += [
-        f'<line class="axis" style="stroke-dasharray:4 3" x1="{left}" x2="{width - right + 6}" y1="{limit:.1f}" '
-        f'y2="{limit:.1f}"/>',
-        text(width - right + 10, limit - 2, "cache lifetime", "t2"),
-        text(width - right + 10, limit + 13, f"{minutes:g} minutes", "t2"),
+        line(left, limit, right + 6, limit, INK2, 1, True),
+        tx(right + 10, limit - 2, "cache lifetime,"),
+        tx(right + 10, limit + 13, f"{minutes:g} minutes"),
     ]
     # What the request held.
-    body.append(text(left - 38, lower - tokens - 16, "Tokens in the request", "h"))
+    body.append(tx(0, lower - tokens - 16, "TOKENS IN THE REQUEST", "m"))
     for j in range(full_top // 20_000 + 1):
         level = lower - j * 20_000 / full_top * tokens
-        body.append(
-            f'<line class="{"grid" if j else "axis"}" x1="{left}" x2="{width - right}" y1="{level:.1f}" y2="{level:.1f}"/>'
-        )
-        body.append(text(left - 9, level + 4, f"{j * 20}k" if j else "0", "tm", "end"))
+        body += [
+            line(left, level, right, level, HAIR if j else GREY2),
+            tx(left - 8, level + 4, f"{j * 20}k" if j else "0", "ax", "end"),
+        ]
 
     def level(value):
         return lower - value / full_top * tokens
 
-    for key, cls in (("full", "ns"), ("sent", "cs")):
-        path = " ".join(
-            f"{x(i):.1f},{level(min(t[key], t['full'])):.1f}"
-            for i, t in enumerate(turns)
-        )
-        body.append(f'<polyline class="line {cls}" points="{path}"/>')
-    for i, t in enumerate(turns):
-        if state(i) == "o":
-            body.append(
-                f'<circle class="o ring" cx="{x(i):.1f}" cy="{level(t["sent"]):.1f}" r="5"/>'
+    for key, colour in (("full", GREY2), ("sent", A)):
+        body.append(
+            curve(
+                [(x(i), level(min(t[key], t["full"]))) for i, t in enumerate(turns)],
+                colour,
             )
-        body.append(text(x(i), lower + 20, t["turn"], "tm", "middle"))
+        )
+    for i, t in enumerate(turns):
+        if state(i) == BRK:
+            body.append(dot(x(i), level(t["sent"]), BRK))
+        body.append(tx(x(i), lower + 18, t["turn"], "ax", "middle"))
     last = turns[-1]
     body += [
-        text(
+        tx(
             x(count - 1) + 12,
             level(last["full"]) + 4,
             f"{last['full'] / 1000:.0f}k",
-            "t2",
+            "v",
         ),
-        text(x(count - 1) + 12, level(last["full"]) + 19, "whole history", "tm"),
-        text(
+        tx(x(count - 1) + 12, level(last["full"]) + 19, "whole history", "s"),
+        tx(
             x(count - 1) + 12,
             level(last["sent"]) + 4,
             f"{last['sent'] / 1000:.0f}k",
-            "h",
+            "v13",
         ),
-        text(x(count - 1) + 12, level(last["sent"]) + 19, "compache sends", "tm"),
-        text(left + (width - left - right) / 2, lower + 40, "Turn", "t2", "middle"),
+        tx(x(count - 1) + 12, level(last["sent"]) + 19, "compache sends", "s"),
+        tx((left + right) / 2, lower + 38, "turn of the chat", "l", "middle"),
     ]
-    return plot(
-        width,
-        height - 30,
+    body += chips(
+        [
+            (
+                GREY,
+                f"back within {minutes:g} minutes: cache still warm ({counted[GREY]} turns)",
+            ),
+            (A, f"a ping kept the cache warm ({counted[A]})"),
+            (BRK, f"cache expired: the history is cut ({counted[BRK]})"),
+        ],
+        lower + 66,
+    )
+    return figure(
+        lower + 76,
         "Fit 2: when to keep the cache warm, when to compact",
-        f"A {count}-turn chat. {counted['n']} returns came inside the cache lifetime of {minutes:g} minutes, before "
-        f"{counted['c']} a ping kept the cache warm, and {counted['o']} found it expired: the history was cut on those "
+        f"A {count}-turn chat. {counted[GREY]} returns came inside the cache lifetime of {minutes:g} minutes, before "
+        f"{counted[A]} a ping kept the cache warm, and {counted[BRK]} found it expired: the history was cut on those "
         f"turns and on no other. The last request holds {last['sent']:,} tokens instead of {last['full']:,}.",
-        wrap(
-            f"Fit 2, when to keep the cache warm, when to compact. One {count}-turn sample chat that ships with compache, "
-            f"replayed with the policy fitted on the sample chats ({data['model']}). It never cuts while the cache is warm: "
-            "a cut rewrites the prefix, and on an expired cache that prefix has to be written again anyway."
-        ),
         body,
-        top=56,
-        size=10,
-        margin=24,
+        f"One {count}-turn chat: how long each return took and what it found, and what the request then held. "
+        "The history is cut on the shaded turns, where the cache had expired, and on no other.",
+        f"A sample chat that ships with compache, replayed with the policy fitted on the sample chats ({data['model']}). "
+        "It never cuts while the cache is warm: a cut rewrites the prefix, and on an expired cache that prefix "
+        "has to be written again anyway.",
     )
 
 
 # -- how long users are away ---------------------------------------------------
 
 
-def grouped(title, subtitle, legend, groups, description, size):
-    """A panel of columns per group, the saving beside them and what was picked under them."""
-    width, height = 880, 400
-    left, right, top, bottom, gap = 24, 24, 112, 52, 20
-    panel = (width - left - right - gap * (len(groups) - 1)) / len(groups)
-    plot, thick, space = height - top - bottom, 46, 14
-    base = top + plot
-    highest = max(value for group in groups for _, value in group["columns"])
-    body = [
-        "<style>.n2{fill:#c3c2b7}@media (prefers-color-scheme:dark){.n2{fill:#5a5954}}</style>",
-        text(24, 32, title, "big"),
-        text(24, 51, subtitle, "t2"),
-    ]
-    at = 24
-    for cls, label in legend:
-        body.append(
-            f'<rect class="{cls}" x="{at}" y="66" width="10" height="10" rx="2"/>'
-        )
-        body.append(text(at + 16, 75.5, label, "t2"))
-        at += 6.2 * len(label) + 44
-    for i, group in enumerate(groups):
-        x0, columns = left + i * (panel + gap), group["columns"]
-        wide = len(columns) * thick + (len(columns) - 1) * space
-        body += [
-            text(x0, top - 4, group["heading"], "h"),
-            f'<line class="axis" x1="{x0:.1f}" x2="{x0 + wide:.1f}" y1="{base}" y2="{base}"/>',
-        ]
-        # The tallest column leaves room for its own number under the heading.
-        scale = (plot - 40) / highest
-        for k, (cls, value) in enumerate(columns):
-            x, tall = x0 + k * (thick + space), value * scale
-            body.append(
-                f'<path class="{cls}" d="M{x:.1f},{base} v-{tall - 4:.1f} a4,4 0 0 1 4,-4 h{thick - 8} '
-                f'a4,4 0 0 1 4,4 v{tall - 4:.1f} z"/>'
-            )
-            body.append(
-                text(
-                    x + thick / 2,
-                    base - tall - 8,
-                    size(value),
-                    "h" if cls == "c" else "t2",
-                    "middle",
-                )
-            )
-        # The saving stands beside the column it belongs to.
-        beside = x0 + wide + space
-        for row, (saved, against) in enumerate(group["beside"]):
-            body += [
-                text(beside, base - 56 + 36 * row, saved, "h"),
-                text(beside, base - 41 + 36 * row, against, "tm"),
-            ]
-        body += [
-            text(x0, base + 20, "compache picked", "tm"),
-            text(x0, base + 36, group["picked"], "t2"),
-        ]
-    return svg(width, height, title, description, body)
-
-
 def breaks(data):
     """Three bars per kind of user: the whole history on the default cache, caching alone at its best, and compache."""
-    # The kind of bar, the arm it is in the data, and what the figure calls it.
+    # The colour of a bar, the arm it is in the data, and what the figure calls it.
     sides = (
-        ("hatch", "Whole history, default cache", "Whole history, default cache"),
-        ("n", "Whole history, cache kept warm", "Caching alone, at its best"),
-        ("c", "compache", "compache"),
+        (GREY, "Whole history, default cache", "Whole history, default cache"),
+        (GREY2, "Whole history, cache kept warm", "Caching alone, at its best"),
+        (A, "compache", "compache"),
     )
     clocks = data["clocks"]
     costs = [{arm["name"]: arm["cost"] for arm in clock["arms"]} for clock in clocks]
-    left, right, top, base = 58, 760, 46, 232
+    left, top, base, thick = 52, 28, 214, 44
     highest = max(cost[arm] for cost in costs for _, arm, _ in sides)
     step = stride(highest, 4)
     places = max(0, -Decimal(str(step)).adjusted())
@@ -675,73 +664,73 @@ def breaks(data):
         # To a tenth: the savings under a group are then the ones its three amounts give.
         return f"${value:,.1f}"
 
-    body = key([(kind, label) for kind, _, label in sides])
+    body = [tx(0, 12, "$ PER 1,000 MESSAGES", "m")]
     for tick in ticks:
-        if tick:
-            body.append(
-                f'<line class="grid" x1="{left}" x2="{right}" y1="{y(tick):.1f}" y2="{y(tick):.1f}"/>'
-            )
-        body.append(
-            text(
-                left - 10,
+        body += [
+            line(left, y(tick), WIDTH, y(tick), HAIR if tick else GREY2),
+            tx(
+                left - 8,
                 y(tick) + 4,
                 f"${tick:,.{places}f}" if tick else "$0",
-                "",
+                "ax",
                 "end",
-            )
-        )
-    body += [
-        upright(12, (top + base) / 2, "$ per 1,000 messages"),
-        f'<line class="inks" stroke-width="1.5" x1="{left}" x2="{right}" y1="{base}" y2="{base}"/>',
-    ]
-    wide = (right - left) / len(clocks)
+            ),
+        ]
+    room = (WIDTH - left) / len(clocks)
     said = []
     for i, (clock, cost) in enumerate(zip(clocks, costs, strict=True)):
-        middle = left + (i + 0.5) * wide
+        middle = left + (i + 0.5) * room
         whole, alone, ours = (cost[arm] for _, arm, _ in sides)
-        for k, (kind, arm, _) in enumerate(sides):
-            x = middle - 69 + k * 50
+        for k, (colour, arm, _) in enumerate(sides):
+            x = middle - 1.5 * thick - 8 + k * (thick + 8)
             body += [
-                square(x, y(cost[arm]), 38, base - y(cost[arm]), kind),
-                text(
-                    x + 19,
+                rect(x, y(cost[arm]), thick, base - y(cost[arm]), colour, 3),
+                tx(
+                    x + thick / 2,
                     y(cost[arm]) - 7,
                     exact(cost[arm]),
-                    "k" if kind == "c" else "",
+                    "v13 halo ground-s" if colour == A else "v halo ground-s",
                     "middle",
                 ),
             ]
         back = f"back after {away(clock['away_seconds'])}"
         less, than = f"{1 - ours / whole:.0%} less", f"{1 - ours / alone:.0%} less"
         body += [
-            text(middle, base + 22, back[0].upper() + back[1:], "k", "middle"),
-            text(middle, base + 39, f"{less} than the default cache", "h c", "middle"),
-            text(middle, base + 55, f"{than} than caching alone", "s", "middle"),
+            tx(middle, base + 20, back[0].upper() + back[1:], "t13b", "middle"),
+            tx(middle, base + 37, f"{less} than the default cache", "l", "middle"),
+            tx(middle, base + 53, f"{than} than caching alone", "s", "middle"),
         ]
         said.append(
             f"Users {back}: whole history on the default cache {exact(whole)}, caching alone at its best "
             f"{exact(alone)}, compache {exact(ours)}, which is {less} and {than}"
         )
-    return plot(
-        760,
-        base + 62,
+    body += chips([(colour, label) for colour, _, label in sides], base + 82)
+    return figure(
+        base + 92,
         "The longer users are away, the more compache saves",
         f"Modeled cost per 1,000 messages of the same document chats on {data['model']}. "
         + ". ".join(said)
         + ".",
-        wrap(
-            f"Modeled: DocChat's held-out document chats, {clocks[0]['turns']} messages, priced on {data['model']} at "
-            "list prices for three kinds of users. Caching alone is the cheapest of ten cache lifetime and ping "
-            "settings, picked on these same chats. compache's cost includes fetching back what it cut."
-        ),
         body,
+        "The same document chats for three kinds of users, sent whole on the default cache, with caching alone "
+        "at its best, and with compache.",
+        f"Modeled: DocChat's held-out document chats, {clocks[0]['turns']} messages, priced on {data['model']} at "
+        "list prices. Caching alone is the cheapest of ten cache lifetime and ping "
+        "settings, picked on these same chats. compache's cost includes fetching back what it cut.",
     )
 
 
 def agents(data):
     """Three groups of columns, one per way of working: an agent's calls as they are, and with compache."""
-    groups, summary = [], []
-    for row in data["figure"]:
+    sides = (
+        (GREY, "Send everything"),
+        (GREY2, "Send everything, cached at its best"),
+        (A, "compache"),
+    )
+    base, tall, thick, space = 190, 118, 40, 10
+    highest = max(max(row["whole"], row["cached"]) for row in data["figure"])
+    body, summary = [], []
+    for i, row in enumerate(data["figure"]):
         ours, whole, best = row["policy"], row["whole"], row["cached"]
         picked = f"{row['rounds']} rounds in full, "
         pings = row["user_pings"]
@@ -751,34 +740,50 @@ def agents(data):
             picked += f"{pings} ping{'' if pings == 1 else 's'}"
         else:
             picked += f"{'1-hour' if row['ttl'] == 3600 else '5-minute'} cache"
-        groups.append(
-            {
-                "heading": row["heading"],
-                "columns": [("n", whole), ("n2", best), ("c", ours)],
-                "beside": [
-                    (f"{1 - ours / whole:.0%} less", "than everything"),
-                    (f"{1 - ours / best:.0%} less", "than cached"),
-                ],
-                "picked": picked,
-            }
-        )
+        x0 = i * 256
+        columns = 3 * thick + 2 * space
+        body += [
+            tx(x0, 14, row["heading"], "t13b"),
+            line(x0, base, x0 + columns, base, GREY2),
+        ]
+        for k, ((colour, _), value) in enumerate(zip(sides, (whole, best, ours))):
+            x, high = x0 + k * (thick + space), value / highest * tall
+            body += [
+                rect(x, base - high, thick, high, colour, 3),
+                tx(
+                    x + thick / 2,
+                    base - high - 7,
+                    dollars(value),
+                    "v13" if colour == A else "v",
+                    "middle",
+                ),
+            ]
+        # The saving stands beside the column it belongs to.
+        for k, (saved, against) in enumerate(
+            ((1 - ours / whole, "than everything"), (1 - ours / best, "than cached"))
+        ):
+            body += [
+                tx(x0 + columns + 14, base - 56 + 36 * k, f"{saved:.0%} less", "v13"),
+                tx(x0 + columns + 14, base - 41 + 36 * k, against, "s"),
+            ]
+        body += [
+            tx(x0, base + 18, "compache picked", "s"),
+            tx(x0, base + 34, picked),
+        ]
         summary.append(
             f"{row['heading']}: everything {dollars(whole)}, cached at its best {dollars(best)}, "
             f"compache {dollars(ours)} with {picked}."
         )
-    return grouped(
+    body += chips(sides, base + 62)
+    return figure(
+        base + 72,
         "What an agent saves follows from how it is worked with",
-        f"Cost per 1,000 model calls on {data['model_name']}. {data['runs']} public coding-agent runs, "
-        "the half compache had not seen.",
-        (
-            ("n", "Send everything"),
-            ("n2", "Send everything, cached at its best"),
-            ("c", "compache"),
-        ),
-        groups,
         "Cost per 1,000 model calls of sending everything and of compache, for three ways of working. "
         + " ".join(summary),
-        dollars,
+        body,
+        "What an agent saves follows from how it is worked with.",
+        f"Cost per 1,000 model calls on {data['model_name']}. {data['runs']} public coding-agent runs, "
+        "the half compache had not seen.",
     )
 
 
@@ -790,17 +795,8 @@ def sessions(data):
         "kompressor": "Kompressor",
         "compache": "compache",
     }
-    tone = {"compache": "c", "none": "n"}
-    width, height = 880, 400
-    left, right, top, bottom, gap = 62, 134, 118, 82, 186
-    panel = (width - left - right - gap) / 2
-    plot, base = height - top - bottom, height - bottom
-    body = [
-        "<style>.n2s{stroke:#b5b3a9}.n2{fill:#b5b3a9}.band{opacity:.16}"
-        "@media (prefers-color-scheme:dark){.n2s{stroke:#66655f}.n2{fill:#66655f}.band{opacity:.26}}</style>",
-        text(24, 32, data["title"], "big"),
-        text(24, 51, data["subtitle"], "t2"),
-    ]
+    tone = {"compache": A, "none": GREY2}
+    room, top, base = 200, 52, 250
 
     def reach(arm):
         """The largest request of each run of one arm, from the smallest of them to the largest."""
@@ -809,9 +805,9 @@ def sessions(data):
         ]
         return f"{min(sizes) / 1000:.0f}k to {max(sizes) / 1000:.0f}k"
 
-    said = []
+    body, said = [], []
     for i, part in enumerate(data["panels"]):
-        x0 = left + i * (panel + gap)
+        x0 = 40 + i * 380
         runs = {
             arm: [r["curve"] for r in part["runs"] if r["arm"] == arm] for arm in called
         }
@@ -828,88 +824,77 @@ def sessions(data):
         ceiling = step * -(-highest // step)
 
         def x(k, x0=x0, count=count):
-            return x0 + (k - 1) / (count - 1) * panel
+            return x0 + (k - 1) / (count - 1) * room
 
         def y(value, ceiling=ceiling):
-            return base - value / ceiling * plot
+            return base - value / ceiling * (base - top)
 
-        body.append(text(x0 - 38, top - 34, part["heading"], "h"))
+        body.append(tx(x0 - 40, 14, part["heading"], "t13b"))
         for j in range(round(ceiling / step) + 1):
             at = y(j * step)
-            body.append(
-                f'<line class="{"grid" if j else "axis"}" x1="{x0:.1f}" x2="{x0 + panel:.1f}" '
-                f'y1="{at:.1f}" y2="{at:.1f}"/>'
-            )
-            label = f"${j * step:.2f}" if j else "0"
-            body.append(text(x0 - 9, at + 4, label, "tm", "end"))
+            body += [
+                line(x0, at, x0 + room, at, HAIR if j else GREY2),
+                tx(x0 - 8, at + 4, f"${j * step:.2f}" if j else "$0", "ax", "end"),
+            ]
         for k in (1, 5, 10, count):
-            body.append(text(x(k), base + 20, k, "tm", "middle"))
-        body.append(text(x0 + panel / 2, base + 38, "Prompt", "t2", "middle"))
+            body.append(tx(x(k), base + 18, k, "ax", "middle"))
+        body.append(tx(x0 + room / 2, base + 38, "prompt", "l", "middle"))
         order = [
             a for a in ("none", "headroom", "kompressor", "compache") if a in lines
         ]
         for arm in order:
-            values, cls = lines[arm], tone.get(arm, "n2")
+            values = lines[arm]
             if len(runs[arm]) > 1:
                 upper = [f"{x(k):.1f},{y(v[2]):.1f}" for k, v in enumerate(values, 1)]
                 lower = [f"{x(k):.1f},{y(v[1]):.1f}" for k, v in enumerate(values, 1)]
                 body.append(
-                    f'<polygon class="band {cls}" points="{" ".join(upper + lower[::-1])}"/>'
+                    f'<polygon class="{tone.get(arm, GREY)}" opacity=".16" points="{" ".join(upper + lower[::-1])}"/>'
                 )
         for arm in order:
-            values, cls = lines[arm], tone.get(arm, "n2")
-            path = " ".join(
-                f"{x(k):.1f},{y(v[0]):.1f}" for k, v in enumerate(values, 1)
+            body.append(
+                curve(
+                    [(x(k), y(v[0])) for k, v in enumerate(lines[arm], 1)],
+                    tone.get(arm, GREY),
+                )
             )
-            body.append(f'<polyline class="line {cls}s" points="{path}"/>')
         alone, ours = lines["none"][-1][0], lines["compache"][-1][0]
         # A label at the end of each line, moved apart where two would touch.
         free = float("-inf")
         for arm in sorted(order, key=lambda a: -lines[a][-1][0]):
-            cost, cls = lines[arm][-1][0], tone.get(arm, "n2")
-            end = y(cost)
-            body.append(
-                f'<circle class="{cls} ring" cx="{x(count):.1f}" cy="{end:.1f}" r="5"/>'
-            )
+            cost, end = lines[arm][-1][0], y(lines[arm][-1][0])
+            body.append(dot(x(count), end, tone.get(arm, GREY)))
             place = max(end + 4, free + 17)
             free = place
             if place - end - 4 > 2:
                 body.append(
-                    f'<line class="axis" x1="{x(count) + 7:.1f}" y1="{end + 1:.1f}" '
-                    f'x2="{x(count) + 12:.1f}" y2="{place - 4:.1f}"/>'
+                    line(x(count) + 7, end + 1, x(count) + 12, place - 4, GREY2)
                 )
-            style = "h" if arm == "compache" else "t2"
-            body.append(text(x(count) + 15, place, f"{called[arm]} ${cost:.2f}", style))
-        body.append(text(x(count) + 15, free + 17, f"{1 - ours / alone:.0%} less", "h"))
+            body.append(
+                tx(
+                    x(count) + 15,
+                    place,
+                    f"{called[arm]} ${cost:.2f}",
+                    "t13b" if arm == "compache" else "l",
+                )
+            )
+        body.append(tx(x(count) + 15, free + 19, f"{1 - ours / alone:.0%} less", "v13"))
         if early:
             names = " and ".join(called[a] for a in early)
             body.append(
-                text(
-                    x0 - 38,
-                    top - 17,
-                    f"{names} ran out of budget and are left out.",
-                    "tm",
-                )
+                tx(x0 - 40, 30, f"{names} ran out of budget and are left out.", "s")
             )
         said.append(
             f"{part['heading']}, after prompt {count}: "
             + ", ".join(f"{called[a]} ${lines[a][-1][0]:.2f}" for a in order)
         )
-    body.append(
-        text(
-            24,
-            height - 16,
-            "Above 100k tokens a request costs five times as much on this model. "
-            f"Largest requests: alone {reach('none')}, with compache {reach('compache')}.",
-            "t2",
-        )
-    )
-    return svg(
-        width,
-        height,
+    return figure(
+        base + 46,
         data["title"],
         f"{data['subtitle']} {'. '.join(said)}.",
         body,
+        f"{data['title']}.",
+        f"{data['subtitle']} Above 100k tokens a request costs five times as much on this model. "
+        f"Largest requests: alone {reach('none')}, with compache {reach('compache')}.",
     )
 
 
@@ -920,15 +905,13 @@ def thread(data):
     """One conversation as three lanes, with a curve from each turn to the earlier parts it needed."""
     turns = data["turns"]
     count = len(turns)
-    width = 880
-    left, right, top = 178, 150, 104
-    span = (width - left - right) / count
+    left, right, top = 150, 118, 30
+    span = (WIDTH - left - right) / count
     lanes = {
         "input": (top + 44, 8),
         "retrieval": (top + 76, 30),
         "output": (top + 130, 10),
     }
-    height = top + 168
     marker = top + 14
     names = {"input": "Questions", "retrieval": "Retrieved text", "output": "Answers"}
     recipe = data["recipe"]
@@ -945,32 +928,26 @@ def thread(data):
         values = sorted(t["tokens"][kind] for t in turns)
         return values[len(values) // 2]
 
+    def cell(turn, kind, colour):
+        y0, tall = lanes[kind]
+        return rect(x(turn) - span * 0.36, y0, span * 0.72, tall, colour, 1.5)
+
+    def ring(at, y):
+        return (
+            f'<circle class="grey2-s" fill="none" cx="{at:.1f}" cy="{y:.1f}" r="3.5"/>'
+        )
+
+    def arc(colour, d):
+        return f'<path class="{colour}-s" fill="none" stroke-width="1.4" stroke-linecap="round" d="{d}"/>'
+
     needing = [t for t in turns if isinstance(t["needs"], dict)]
     in_view = sum(t["needs"]["in_view"] for t in needing)
     unknown = sum(t["needs"] == "unknown" for t in turns)
     body = [
-        '<path class="arc cs" d="M24,72 q9,-10 18,0"/>',
-        text(48, 74, "needed part still in view", "t2"),
-        '<path class="arc os" d="M222,72 q9,-10 18,0"/>',
-        text(246, 74, "needed part archived, fetched back", "t2"),
-        '<circle class="box" cx="478" cy="70" r="3.5"/>',
-        text(488, 74, "needs nothing earlier", "t2"),
-        text(634, 74, "?", "tm"),
-        text(646, 74, "not assessed", "t2"),
-        text(left - 14, marker + 4, "Turn", "t2", "end"),
-        text(width - right + 14, marker + 4, "Kept in view for", "t2"),
+        tx(left - 14, marker + 4, "turn", "l", "end"),
+        tx(WIDTH - right + 14, marker + 3, "KEPT IN VIEW", "m"),
     ]
     for kind, (y0, tall) in lanes.items():
-        body.append(text(left - 14, y0 + tall / 2 + 1, names[kind], "b", "end"))
-        body.append(
-            text(
-                left - 14,
-                y0 + tall / 2 + 16,
-                f"about {median(kind):,} tokens a turn",
-                "tm",
-                "end",
-            )
-        )
         window = kept[kind]
         note = (
             "the whole thread"
@@ -979,62 +956,81 @@ def thread(data):
             if window == 1
             else f"{window} turns"
         )
-        body.append(
-            text(
-                width - right + 14,
+        body += [
+            tx(left - 14, y0 + tall / 2 + 1, names[kind], "tb", "end"),
+            tx(
+                left - 14,
+                y0 + tall / 2 + 16,
+                f"about {median(kind):,} tokens a turn",
+                "s",
+                "end",
+            ),
+            tx(
+                WIDTH - right + 14,
                 y0 + tall / 2 + 4,
                 note,
-                "b" if kind == "retrieval" else "",
-            )
-        )
-        for t in turns:
-            body.append(
-                f'<rect class="cell" x="{x(t["turn"]) - span * 0.36:.1f}" y="{y0}" width="{span * 0.72:.1f}" height="{tall}" rx="1"/>'
-            )
+                "t13b" if kind == "retrieval" else "t13",
+            ),
+        ]
+        body += [cell(t["turn"], kind, HAIR) for t in turns]
     for t in turns:
         number = t["turn"]
         if number == 1 or number % 5 == 0:
-            body.append(text(x(number), marker - 14, number, "tm", "middle"))
+            body.append(tx(x(number), marker - 14, number, "ax", "middle"))
         if t["needs"] == "unknown":
-            body.append(text(x(number), marker + 4, "?", "tm", "middle"))
+            body.append(tx(x(number), marker + 4, "?", "s", "middle"))
         elif isinstance(t["needs"], dict):
+            colour = A if t["needs"]["in_view"] else INK
             body.append(
-                f'<circle class="{"c" if t["needs"]["in_view"] else "o"}" cx="{x(number):.1f}" cy="{marker}" r="4.5"/>'
+                f'<circle class="{colour}" cx="{x(number):.1f}" cy="{marker}" r="4.5"/>'
             )
         else:
-            body.append(
-                f'<circle class="box" cx="{x(number):.1f}" cy="{marker}" r="3.5"/>'
-            )
+            body.append(ring(x(number), marker))
     # Curves last, so they sit above the cells they point at.
     for t in needing:
-        cls = "c" if t["needs"]["in_view"] else "o"
+        colour = A if t["needs"]["in_view"] else INK
         for kind, source in t["needs"]["parts"]:
             y0, tall = lanes[kind]
             x1, x2, y2 = x(t["turn"]), x(source), y0 + tall / 2
             bend = min(60, 18 + 5 * (t["turn"] - source))
-            body.append(
-                f'<rect class="{cls}" x="{x2 - span * 0.36:.1f}" y="{y0}" width="{span * 0.72:.1f}" height="{tall}" rx="1"/>'
-            )
-            body.append(
-                f'<path class="arc {cls}s" d="M{x1:.1f},{marker + 5} C{x1:.1f},{marker + 5 + bend} {x2 + span * 0.9:.1f},{y2:.1f} {x2 + span * 0.36:.1f},{y2:.1f}"/>'
-            )
-    return plot(
-        width,
-        height,
+            body += [
+                cell(source, kind, colour),
+                arc(
+                    colour,
+                    f"M{x1:.1f},{marker + 5} C{x1:.1f},{marker + 5 + bend} {x2 + span * 0.9:.1f},{y2:.1f} {x2 + span * 0.36:.1f},{y2:.1f}",
+                ),
+            ]
+    at, foot = 0.0, top + 190
+    for mark, label in (
+        (A, "needed part still in view"),
+        (INK, "needed part archived, fetched back"),
+        (None, "needs nothing earlier"),
+        ("?", "not assessed"),
+    ):
+        if mark in (A, INK):
+            body.append(arc(mark, f"M{at:.1f},{foot - 2} q9,-10 18,0"))
+            at += 24
+        elif mark:
+            body.append(tx(at, foot, mark, "s"))
+            at += 12
+        else:
+            body.append(ring(at + 4, foot - 4))
+            at += 14
+        body.append(tx(at, foot, label))
+        at += wide(label) + 20
+    return figure(
+        foot + 10,
         "What each turn of one conversation needed from earlier turns",
         f"A {count}-turn conversation drawn as three lanes: questions, retrieved text and answers. "
         f"{len(needing)} turns need an earlier part. For {in_view} of them that part is still in view under the fitted "
         f"policy, which keeps questions and answers for a long time and retrieved text for one turn. "
         f"The other {len(needing) - in_view} fetch it back.",
-        wrap(
-            f"What each turn of one conversation needed from earlier turns. A {count}-turn DocChat thread about a medicine "
-            f"label. {len(needing)} turns need something earlier, {count - len(needing) - unknown} need nothing, "
-            f"{unknown} could not be assessed."
-        ),
         body,
-        top=52,
-        size=10,
-        margin=24,
+        "What each turn of one conversation needed from earlier turns. A curve joins a turn to each earlier "
+        "part it needed.",
+        f"A {count}-turn DocChat thread about a medicine "
+        f"label. {len(needing)} turns need something earlier, {count - len(needing) - unknown} need nothing, "
+        f"{unknown} could not be assessed.",
     )
 
 
@@ -1044,56 +1040,42 @@ def thread(data):
 def openclaw(data):
     """Two bars per thread length: OpenClaw's defaults in grey, compache in blue."""
     rows = data["rows"]
-    width, height = 880, 96 + 62 * len(rows) + 30
-    x0, full, bar, top, step = 190, 520, 18, 100, 62
+    x0, full, bar, pitch = 150, 430, 18, 64
     longest = max(r["openclaw"] for r in rows)
-    body = [
-        text(24, 30, f"Cost per 1,000 turns · {data['model']}", "big"),
-        text(
-            24,
-            49,
-            "The calculator's default workload at three thread lengths, against OpenClaw's defaults.",
-            "t2",
-        ),
-        '<rect class="n" x="24" y="64" width="10" height="10" rx="2"/>',
-        text(40, 73.5, "OpenClaw", "t2"),
-        '<rect class="c" x="116" y="64" width="10" height="10" rx="2"/>',
-        text(132, 73.5, "compache", "t2"),
-        f'<line class="axis" x1="{x0}" x2="{x0}" y1="{top - 10}" y2="{top + step * len(rows) - 14}"/>',
-    ]
-    described = []
+    body, described = [], []
     for i, row in enumerate(rows):
-        y0 = top + i * step
-        body.append(
-            text(x0 - 14, y0 + bar + 5, f"{row['turns']}-turn threads", "b", "end")
-        )
-        for j, (key, cls) in enumerate((("openclaw", "n"), ("compache", "c"))):
+        y0 = 4 + i * pitch
+        if i:
+            body.append(line(0, y0 - 12, WIDTH, y0 - 12))
+        body.append(tx(0, y0 + bar + 6, f"{row['turns']}-turn threads", "tb"))
+        for j, (key, colour) in enumerate((("openclaw", GREY2), ("compache", A))):
             length = max(2, row[key] / longest * full)
-            yy = y0 + j * (bar + 2)
-            body.append(
-                f'<path class="{cls}" d="M{x0},{yy} h{length - 4:.1f} a4,4 0 0 1 4,4 v{bar - 8} a4,4 0 0 1 -4,4 h-{length - 4:.1f} z"/>'
-            )
-            body.append(
-                text(
+            yy = y0 + j * (bar + 3)
+            body += [
+                rect(x0, yy, length, bar, colour, 3),
+                tx(
                     x0 + length + 8,
-                    yy + bar - 4.5,
+                    yy + bar - 5,
                     dollars(row[key]),
-                    "b" if key == "compache" else "t2",
-                )
-            )
+                    "v13" if key == "compache" else "v",
+                ),
+            ]
         saving = 1 - row["compache"] / row["openclaw"]
-        body.append(text(width - 24, y0 + bar + 5, f"{saving:.0%} less", "h", "end"))
+        body.append(tx(WIDTH, y0 + bar + 6, f"{saving:.0%} less", "v13", "end"))
         described.append(
             f"{row['turns']}-turn threads: OpenClaw {dollars(row['openclaw'])}, compache {dollars(row['compache'])}"
         )
-    return svg(
-        width,
-        height,
+    foot = 4 + (len(rows) - 1) * pitch + 2 * bar + 31
+    body += chips([(GREY2, "OpenClaw's defaults"), (A, "compache")], foot)
+    return figure(
+        foot + 10,
         f"Cost per 1,000 turns on {data['model']}: OpenClaw against compache",
         "Modeled cost per 1,000 turns at three thread lengths. "
         + "; ".join(described)
         + ".",
         body,
+        f"Cost per 1,000 turns on {data['model']}, at three thread lengths.",
+        "Modeled: the calculator's default workload at three thread lengths, against OpenClaw's defaults.",
     )
 
 
@@ -1165,70 +1147,79 @@ def preview(data):
 # -- live model calls ---------------------------------------------------------
 
 
+def ranked(groups):
+    """Groups of bars, a row each. A group is its name, a note beside it and its rows: a label, an amount, a colour.
+
+    Returns the marks and where they end. The change beside a bar is against the first row of its group.
+    """
+    x0, full, bar, pitch = 220, 400, 14, 21
+    longest = max(value for _, _, rows in groups for _, value, _ in rows)
+    body, y = [], 0
+    for i, (name, note, rows) in enumerate(groups):
+        if i:
+            body.append(line(0, y, WIDTH, y))
+            y += 8
+        body += [
+            tx(0, y + 14, name, "tb"),
+            tx(wide(name, "tb") + 10, y + 14, note, "s"),
+        ]
+        y += 28
+        for j, (label, value, colour) in enumerate(rows):
+            length = max(6, value / longest * full)
+            amount = dollars(value)
+            body += [
+                tx(
+                    14,
+                    y + bar - 3,
+                    label,
+                    "t13b" if colour == A and rows[0][2] == rows[1][2] else "l",
+                ),
+                rect(x0, y, length, bar, colour),
+                tx(x0 + length + 8, y + bar - 3, amount, "v"),
+            ]
+            if j:
+                change = f"{value / rows[0][1] - 1:+.0%}".replace("-", "−")
+                body.append(
+                    tx(x0 + length + 16 + wide(amount, "v"), y + bar - 3, change)
+                )
+            y += pitch
+        y += 9
+    return body, y
+
+
 def live(data):
     """One group of bars per way in: what the provider billed under no policy and under each policy."""
-    ways = data["ways"]
-    rows = sum(len(way["arms"]) for way in ways)
-    bar, pitch, gap, top = 14, 21, 26, 104
-    width, height = 880, top + rows * pitch + len(ways) * gap + 10
-    x0, full = 392, 356
-    longest = max(arm["cost"] for way in ways for arm in way["arms"])
-    body = [
-        text(
-            24,
-            30,
-            "What the provider billed per 1,000 turns, through every way in",
-            "big",
-        ),
-        text(24, 49, data["subtitle"], "t2"),
-        '<rect class="n" x="24" y="64" width="10" height="10" rx="2"/>',
-        text(
-            40, 73.5, "No policy: the application as it is, with its own caching", "t2"
-        ),
-        '<rect class="c" x="396" y="64" width="10" height="10" rx="2"/>',
-        text(412, 73.5, "With a compache policy", "t2"),
-    ]
-    described, y0 = [], top
-    for way in ways:
-        arms, base = way["arms"], way["arms"][0]["cost"]
-        body.append(text(24, y0 + bar - 2.5, way["name"], "b"))
-        body += [
-            text(24, y0 + bar + 15.5 + 16 * k, line, "tm")
-            for k, line in enumerate(way["detail"])
-        ]
-        body.append(
-            f'<line class="axis" x1="{x0}" x2="{x0}" y1="{y0 - 5}" y2="{y0 + len(arms) * pitch - 2}"/>'
+    groups, described = [], []
+    for way in data["ways"]:
+        groups.append(
+            (
+                way["name"],
+                " · ".join(way["detail"]),
+                [
+                    (arm["name"], arm["cost"], A if j else GREY2)
+                    for j, arm in enumerate(way["arms"])
+                ],
+            )
         )
-        said = []
-        for j, arm in enumerate(arms):
-            yy, length = y0 + j * pitch, max(6, arm["cost"] / longest * full)
-            body.append(text(x0 - 12, yy + bar - 2.5, arm["name"], "t2", "end"))
-            body.append(
-                f'<path class="{"c" if j else "n"}" d="M{x0},{yy} h{length - 4:.1f} a4,4 0 0 1 4,4 '
-                f'v{bar - 8} a4,4 0 0 1 -4,4 h-{length - 4:.1f} z"/>'
-            )
-            body.append(
-                text(
-                    x0 + length + 8,
-                    yy + bar - 2.5,
-                    dollars(arm["cost"]),
-                    "b" if j else "t2",
-                )
-            )
-            if j:
-                change = f"{arm['cost'] / base - 1:+.0%}".replace("-", "\u2212")
-                body.append(text(x0 + length + 54, yy + bar - 2.5, change, "t2"))
-            said.append(f"{arm['name'].lower()} {dollars(arm['cost'])}")
+        said = [f"{arm['name'].lower()} {dollars(arm['cost'])}" for arm in way["arms"]]
         described.append(
             f"{way['name']}, {', '.join(way['detail'])}: " + ", ".join(said)
         )
-        y0 += len(arms) * pitch + gap
-    return svg(
-        width,
-        height,
+    body, foot = ranked(groups)
+    body += chips(
+        [
+            (GREY2, "No policy: the application as it is, with its own caching"),
+            (A, "With a compache policy"),
+        ],
+        foot + 20,
+    )
+    return figure(
+        foot + 30,
         "What the provider billed per 1,000 turns through every way in, with and without a compache policy",
         f"{data['subtitle']} {'. '.join(described)}.",
         body,
+        "What the provider billed per 1,000 turns, through every way in.",
+        data["subtitle"],
     )
 
 
@@ -1237,126 +1228,83 @@ def live(data):
 
 def compare(data):
     """One group of bars per return pattern: what each tool's requests cost, and compache's."""
-    clocks = data["clocks"]
-    rows = sum(len(clock["arms"]) for clock in clocks)
-    bar, pitch, gap, top = 14, 21, 26, 92
-    width, height = 880, top + rows * pitch + len(clocks) * gap + 4
-    x0, full = 388, 372
-    longest = max(arm["cost"] for clock in clocks for arm in clock["arms"])
-    body = [
-        text(24, 30, "Cost per 1,000 turns of document chats, by tool", "big"),
-        text(
-            24,
-            49,
-            f"DocChat's held-out chats on {data['model']}, priced by the provider's cache rules. Headroom and Kompressor were",
-            "t2",
-        ),
-        text(
-            24,
-            65,
-            "run on the retrieved text. Cache kept warm is the cheapest of ten settings. compache's price includes fetching back.",
-            "t2",
-        ),
-    ]
-    described, y0 = [], top
-    for clock in clocks:
-        arms, base = clock["arms"], clock["arms"][0]["cost"]
-        body.append(
-            text(
-                24,
-                y0 + bar - 2.5,
-                f"Users back after {away(clock['away_seconds'])}",
-                "b",
+    groups, described = [], []
+    for clock in data["clocks"]:
+        back = f"Users back after {away(clock['away_seconds'])}"
+        groups.append(
+            (
+                back,
+                "at the median",
+                [
+                    (
+                        arm["name"],
+                        arm["cost"],
+                        A if arm["name"] == "compache" else GREY2,
+                    )
+                    for arm in clock["arms"]
+                ],
             )
         )
-        body.append(text(24, y0 + bar + 13.5, "at the median", "tm"))
-        body.append(
-            f'<line class="axis" x1="{x0}" x2="{x0}" y1="{y0 - 5}" y2="{y0 + len(arms) * pitch - 2}"/>'
-        )
-        said = []
-        for j, arm in enumerate(arms):
-            ours = arm["name"] == "compache"
-            yy, length = y0 + j * pitch, max(6, arm["cost"] / longest * full)
-            body.append(
-                text(x0 - 12, yy + bar - 2.5, arm["name"], "b" if ours else "t2", "end")
-            )
-            body.append(
-                f'<path class="{"c" if ours else "n"}" d="M{x0},{yy} h{length - 4:.1f} a4,4 0 0 1 4,4 '
-                f'v{bar - 8} a4,4 0 0 1 -4,4 h-{length - 4:.1f} z"/>'
-            )
-            body.append(
-                text(
-                    x0 + length + 8,
-                    yy + bar - 2.5,
-                    dollars(arm["cost"]),
-                    "b" if ours else "t2",
-                )
-            )
-            if j:
-                change = f"{arm['cost'] / base - 1:+.0%}".replace("-", "\u2212")
-                body.append(text(x0 + length + 54, yy + bar - 2.5, change, "t2"))
-            said.append(f"{arm['name']} {dollars(arm['cost'])}")
-        described.append(
-            f"Users back after {away(clock['away_seconds'])}: " + ", ".join(said)
-        )
-        y0 += len(arms) * pitch + gap
-    return svg(
-        width,
-        height,
+        said = [f"{arm['name']} {dollars(arm['cost'])}" for arm in clock["arms"]]
+        described.append(f"{back}: " + ", ".join(said))
+    body, foot = ranked(groups)
+    return figure(
+        foot,
         "Cost per 1,000 turns of document chats: other tools against compache",
         f"DocChat's held-out chats on {data['model']}. {'. '.join(described)}.",
         body,
+        "Cost per 1,000 turns of document chats, by tool.",
+        f"DocChat's held-out chats on {data['model']}, priced by the provider's cache rules. Headroom and "
+        "Kompressor were run on the retrieved text. Cache kept warm is the cheapest of ten settings. "
+        "compache's price includes fetching back.",
     )
 
 
 def tools(data):
     """Two panels, one bar per tool in each: what the provider billed, and how many answers were right."""
     arms, base = data["arms"], data["arms"][0]
-    bar, pitch, top = 16, 27, 106
-    width, height = 880, top + len(arms) * pitch + 12
+    bar, pitch = 18, 32
     panels = [
-        (262, 232, "cost", "Bill per 1,000 turns"),
-        (656, 150, "correct", f"Right answers, out of {base['graded']}"),
+        (232, 200, "cost", "BILL PER 1,000 TURNS"),
+        (560, 150, "correct", f"RIGHT ANSWERS, OUT OF {base['graded']}"),
     ]
-    title = "Live: the same conversations through each tool"
-    body = [
-        text(24, 30, title, "big"),
-        text(
-            24,
-            49,
-            f"{data['conversations']} held-out DocChat conversations, {base['turns']} turns on {data['model']}, "
-            "at the users' own pace. Billed by the provider.",
-            "t2",
-        ),
-    ]
-    for x0, full, key, name in panels:
-        longest = max(arm[key] for arm in arms)
+    body = [tx(x0, 12, name, "m") for x0, _, _, name in panels]
+    for j, arm in enumerate(arms):
+        ours, with_ours = arm["name"] == "compache", "compache" in arm["name"]
+        y = 44 + j * pitch
         body += [
-            text(x0, top - 18, name, "h"),
-            f'<line class="axis" x1="{x0}" x2="{x0}" y1="{top - 6}" y2="{top + len(arms) * pitch - 5}"/>',
+            line(0, y - 20, WIDTH, y - 20),
+            tx(0, y + 4, arm["name"], "t13b" if ours else "t13"),
         ]
-        for j, arm in enumerate(arms):
-            ours, with_ours = arm["name"] == "compache", "compache" in arm["name"]
-            yy, length = top + j * pitch, max(6, arm[key] / longest * full)
+        for x0, full, key, _ in panels:
+            length = max(6, arm[key] / max(a[key] for a in arms) * full)
             label = f"${arm[key]:.2f}" if key == "cost" else str(arm[key])
             body += [
-                f'<path class="{"c" if with_ours else "n"}" d="M{x0},{yy} h{length - 4:.1f} a4,4 0 0 1 4,4 '
-                f'v{bar - 8} a4,4 0 0 1 -4,4 h-{length - 4:.1f} z"/>',
-                text(x0 + length + 8, yy + bar - 4, label, "b" if ours else "t2"),
+                rect(x0, y - 10, length, bar, A if with_ours else GREY2, 3),
+                tx(x0 + length + 7, y + 4, label, "v13" if ours else "v"),
             ]
-            if key != "cost":
-                continue
-            body.append(
-                text(x0 - 12, yy + bar - 4, arm["name"], "b" if ours else "t2", "end")
-            )
-            if j:
-                change = f"{arm[key] / base[key] - 1:+.0%}".replace("-", "\u2212")
-                body.append(text(x0 + length + 54, yy + bar - 4, change, "t2"))
+            if key == "cost" and j:
+                change = f"{arm[key] / base[key] - 1:+.0%}".replace("-", "−")
+                body.append(
+                    tx(
+                        x0 + length + 15 + wide(label, "v13" if ours else "v"),
+                        y + 4,
+                        change,
+                    )
+                )
     said = [
         f"{arm['name']} ${arm['cost']:.2f}, {arm['correct']} of {arm['graded']} answers right"
         for arm in arms
     ]
-    return svg(width, height, title, ". ".join(said) + ".", body)
+    return figure(
+        44 + (len(arms) - 1) * pitch + 16,
+        "Live: the same conversations through each tool",
+        ". ".join(said) + ".",
+        body,
+        "The same conversations through each tool: what the provider billed, and how many answers were right.",
+        f"{data['conversations']} held-out DocChat conversations, {base['turns']} turns on {data['model']}, "
+        "at the users' own pace. Billed by the provider.",
+    )
 
 
 # -- how it works -----------------------------------------------------------
@@ -1364,20 +1312,19 @@ def tools(data):
 
 def workflow():
     """Three steps: record threads, fit a policy, apply it on every request."""
-    width, height = 880, 208
     steps = [
         (
-            "1  Record",
+            "Record",
             "Your threads",
             ["each message with its time", "labels for a sample of turns"],
         ),
         (
-            "2  Fit",
+            "Fit",
             "compache fit",
             ["replays every candidate policy", "against the cache at your timestamps"],
         ),
         (
-            "3  Apply",
+            "Apply",
             "policy.json",
             [
                 "what stays in view, per kind of part",
@@ -1385,39 +1332,35 @@ def workflow():
             ],
         ),
     ]
-    box, gap, top = 252, 38, 58
-    body = [text(24, 32, "Fit once on recorded threads, apply on every request", "big")]
+    box, gap, top, tall = 232, 32, 10, 112
+    body = []
     for i, (step, name, lines) in enumerate(steps):
-        x0 = 24 + i * (box + gap)
-        body.append(
-            f'<rect class="box" x="{x0}" y="{top}" width="{box}" height="118" rx="8"/>'
-        )
-        body.append(text(x0 + 18, top + 28, step, "tm b"))
-        body.append(text(x0 + 18, top + 54, name, "big"))
+        x0 = i * (box + gap)
         body += [
-            text(x0 + 18, top + 78 + 17 * k, line, "t2") for k, line in enumerate(lines)
+            rect(x0 + 0.6, top, box - 1.2, tall, SURF, 8, GREY2, thick=1.1),
+            f'<circle class="surface ink2-s" stroke-width="1.4" cx="{x0 + 25}" cy="{top + 25}" r="9"/>',
+            tx(x0 + 25, top + 29, i + 1, "pn", "middle"),
+            tx(x0 + 42, top + 28.5, step.upper(), "m"),
+            tx(x0 + 16, top + 60, name, "tb"),
+        ]
+        body += [
+            tx(x0 + 16, top + 80 + 15 * k, row, "s") for k, row in enumerate(lines)
         ]
         if i < len(steps) - 1:
-            ax = x0 + box + 8
-            body.append(
-                f'<path class="line cs" d="M{ax},{top + 59} h{gap - 16} m-6,-6 l6,6 l-6,6"/>'
-            )
-    body.append(
-        text(
-            24,
-            height - 12,
-            "compache decides what each request holds and when a ping is due. Your application sends the requests and the pings.",
-            "tm",
-        )
-    )
-    return svg(
-        width,
-        height,
+            ax, ay = x0 + box + gap - 4, top + tall / 2
+            body += [
+                line(x0 + box + 4, ay, ax, ay, GREY2, 1.25),
+                f'<path class="grey2-s" fill="none" stroke-width="1.5" d="M{ax - 6},{ay - 4} L{ax},{ay} L{ax - 6},{ay + 4}"/>',
+            ]
+    return figure(
+        top + tall + 4,
         "How compache works: record, fit, apply",
         "Recorded threads with timestamps and labels for a sample of turns go into compache fit, which replays every "
         "candidate policy against the cache. The result is a policy file that says what stays in view and how many "
         "keep-warm pings to send, applied on every request without a model call.",
         body,
+        "Fit once on recorded threads, apply on every request. compache decides what each request holds and "
+        "when a ping is due. Your application sends the requests and the pings.",
     )
 
 
@@ -1435,52 +1378,59 @@ def billed(data):
     # The line the bars start from: right of the longest name of a workload, with room on its
     # left for the largest bill that went up.
     x0 = 334 + whole * rise
-    marks, y, said = [], 50, []
+    marks, y, said = [], 42, []
     for group in groups:
-        marks.append(text(0, y, group["group"], "k"))
-        y += 24
+        marks.append(tx(0, y, group["group"].upper(), "m"))
+        y += 22
         told = []
         for row in group["rows"]:
             less, long = row["change"] < 0, whole * abs(row["change"])
             change = f"{abs(row['change']):.0%} {'less' if less else 'more'}"
             bills = f"{money(row['without'])} to {money(row['with'])}"
             marks += [
-                text(14, y, row["name"]),
-                square(
-                    x0 if less else x0 - long, y - 11, long, 14, "c" if less else "n"
+                tx(0, y, row["name"], "t13"),
+                rect(
+                    x0 if less else x0 - long,
+                    y - 11,
+                    max(long, 1),
+                    14,
+                    A if less else GREY2,
+                    min(2, long / 2),
                 ),
-                text(x0 + (long if less else 0) + 10, y, change, "k halo"),
-                text(760, y, bills, "s", "end"),
+                tx(x0 + (long if less else 0) + 8, y, change, "v halo ground-s"),
+                tx(WIDTH, y, bills, "s", "end"),
             ]
             told.append(f"{row['name']}, {bills}, {change}")
-            y += 24
+            y += 22
         said.append(f"{group['group']}: {'; '.join(told)}")
-        y += 8
-    foot = y - 20
-    body = key(
-        [("c", "Share of the bill saved")] + [("n", "Bill went up")] * (rise > 0)
-    )
-    body.append(text(760, 13.5, "Bill without, to bill with", "s", "end"))
+        y += 10
+    foot = y - 26
+    body = [
+        tx(x0, 12, "SHARE OF THE BILL SAVED", "m"),
+        tx(WIDTH, 12, "BILL WITHOUT, TO BILL WITH", "m", "end"),
+    ]
     for share in (0.5, 1):
         at = x0 + share * whole
         body += [
-            f'<line class="grid" x1="{at:.1f}" x2="{at:.1f}" y1="30" y2="{foot}"/>',
-            text(at, foot + 16, f"{share:.0%}", "", "middle"),
+            line(at, 22, at, foot),
+            tx(at, foot + 16, f"{share:.0%}", "ax", "middle"),
         ]
     body += marks + [
-        f'<line class="inks" stroke-width="1.5" x1="{x0:.1f}" x2="{x0:.1f}" y1="30" y2="{foot}"/>',
-        text(x0, foot + 16, "0%", "", "middle"),
+        line(x0, 22, x0, foot, GREY2),
+        tx(x0, foot + 16, "0%", "ax", "middle"),
     ]
-    return plot(
-        760,
-        foot + 22,
+    if rise > 0:
+        body += chips(
+            [(A, "share of the bill saved"), (GREY2, "bill went up")], foot + 44
+        )
+        foot += 30
+    return figure(
+        foot + 24,
         "Billed by the provider: how much of the bill compache saved",
         ". ".join(said) + ".",
-        wrap(
-            "Billed by the provider: the same conversations or tasks without and with compache. A bar is the "
-            "share of the bill it took off. Chat bills are per 1,000 messages, agent bills per task or session."
-        ),
         body,
+        "The share of the bill compache took off, for the same conversations or tasks without and with it.",
+        "Billed by the provider. Chat bills are per 1,000 messages, agent bills per task or session.",
     )
 
 

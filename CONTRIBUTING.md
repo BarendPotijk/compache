@@ -45,7 +45,7 @@ CI runs the same four, and on one Python version measures what the tests reach: 
 
 - Public: the names in `compache.__all__` and `compache.optimizer.__all__`, and the adapter modules `langchain`, `litellm`, `hermes`, `langfuse`, `otel`, `mlflow`. Other modules are internal.
 - `compache.wrap` and `compache.profile` are the functions. Reach their modules' other names with `from compache.wrap import ...`.
-- Outside `src/`: `site/` is the calculator, whose prices and defaults tests hold to the package; `scripts/figures.py` draws `docs/assets/` from `docs/assets/data/`; `integrations/hermes/` is the Hermes plugin's entry; `benchmarks/` has a README per benchmark.
+- Outside `src/`: `site/` is the calculator, whose prices and defaults tests hold to the package; `scripts/figures.py` draws `docs/assets/` from `docs/assets/data/`, in the typefaces under `docs/assets/fonts/`; `integrations/hermes/` is the Hermes plugin's entry; `benchmarks/` has a README per benchmark.
 
 ## What the code keeps to
 
