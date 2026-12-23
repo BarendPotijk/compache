@@ -109,6 +109,33 @@ class LearnerTests(unittest.TestCase):
             learner = Learner(folder)
             self.assertIsNone(learner.policy(MODEL, False))
 
+    def test_stats_do_not_say_a_chat_has_the_default_policy(self):
+        class Plain(Haiku):
+            def body(self, stream):
+                return {k: v for k, v in super().body(stream).items() if k != "tools"}
+
+        def said(folder):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(main(["stats", folder]), 0)
+            return out.getvalue()
+
+        with tempfile.TemporaryDirectory() as folder:
+            live = compache.Live(learn=folder)
+            for k in range(3):
+                Agent(live, Plain(), FakeModel(worker(0))).run(f"Question {k}")
+            self.assertEqual(Learner(folder).begun(MODEL), {"agent": 0, "chat": 3})
+            text = said(folder)
+            self.assertIn(f"chats with {MODEL}: left as they are until 200 calls", text)
+            self.assertIn("sample=0.1", text)
+            self.assertNotIn("the default", text)
+            # An agent on the same model has its default, and the chats are still told apart.
+            Agent(live, Haiku(), FakeModel(worker(2))).run("Read two files")
+            self.assertEqual(Learner(folder).begun(MODEL), {"agent": 1, "chat": 3})
+            text = said(folder)
+            self.assertIn(f"policy for {MODEL}: the default, until", text)
+            self.assertIn(f"chats with {MODEL}: left as they are", text)
+
     def test_a_model_without_a_price_sheet_is_trimmed_at_what_most_charge(self):
         class Other(Chat):
             model = "maker/some-model:free"

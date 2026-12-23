@@ -17,7 +17,7 @@ Less on the bill than the same application without compache, on conversations th
 
 - **The integration does not change the saving.** Every way in runs the same code on the request, so the same conversations cost the same.
 - **What the fit priced is what was billed.** `compache replay` puts these conversations at 60%, 19% and 34%.
-- **Two APIs take no cache marks.** Law's long breaks call for one-hour cache entries. OpenAI's Responses API and Google's API cannot be asked for them, so there the policy works with the default cache.
+- **Two APIs take no cache marks.** Law's long breaks call for one-hour cache entries. OpenAI's Responses API and Google's API have no one-hour entries, and OpenAI's 12-hour ones are not asked for yet, so there the policy works with the default cache.
 - **Against the one-hour cache.** Next to an application that already asks for one-hour entries itself, it is 35%, 25% and 12% less.
 
 ## The users

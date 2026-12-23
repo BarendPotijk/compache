@@ -1,9 +1,9 @@
 # Guide
 
-From a repository checkout, use Python 3.11 or later to install this version and fit a policy on the four conversations bundled with the package. This example runs locally without credentials.
+Use Python 3.11 or later to install compache and fit a policy on the four conversations bundled with the package. This example runs locally without credentials.
 
 ```sh
-python -m pip install -e .
+python -m pip install compache
 compache demo -o policy.json
 ```
 

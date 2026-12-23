@@ -345,6 +345,33 @@ class CommandTests(unittest.TestCase):
                 main([command, "--help"])
             self.assertIn(words, " ".join(out.getvalue().split()))
 
+    def test_called_bare_it_lists_its_commands(self):
+        status, out, err = run()
+        self.assertEqual((status, out), (2, ""))
+        for command in ("demo", "fit", "wrap", "doctor"):
+            self.assertIn(f"\n    {command} ", err)
+
+    def test_a_fit_that_left_nothing_out_says_where_labels_come_from(self):
+        base = self.base
+        fit = ("fit", base / "threads.jsonl", "-o", base / "p.json")
+        _, out, _ = run(*fit, "--model", "claude-sonnet-5-6")
+        self.assertIn("without labels only the caching is fitted", out)
+        self.assertIn("settled at about 60 labelled turns", out)
+        self.assertIn("sample=0.1", out)
+        _, out, _ = run(
+            *fit, "--model", "claude-sonnet-5-6", "--labels", base / "labels.jsonl"
+        )
+        self.assertNotIn("settled at about", out)
+
+    def test_the_help_names_one_model_and_where_the_others_are(self):
+        for command in ("fit", "default"):
+            out = io.StringIO()
+            with redirect_stdout(out), self.assertRaises(SystemExit):
+                main([command, "--help"])
+            said = " ".join(out.getvalue().split())
+            self.assertIn("such as claude-sonnet-5-6 (`compache models` lists", said)
+            self.assertNotIn("gpt-6-luna", said)
+
     def test_an_unknown_model_is_an_error_not_a_guess(self):
         status, _, err = run(
             "fit", self.base / "threads.jsonl", "--model", "no-such-model"
