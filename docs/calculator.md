@@ -51,7 +51,7 @@ The browser draws synthetic threads from a workload profile. Package replay uses
 | Part | Rule |
 |---|---|
 | Workload | Seeded threads drawn from the inputs. Lognormal with the given median and 95th percentile, or drawn bin by bin |
-| Prices | List prices and cache rules of seven models, checked on 2026-11-20. The same sheet as the package: `src/compache/models.json` |
+| Prices | List prices and cache rules of seven models, checked on 2026-12-23. The package's sheet, `src/compache/models.json`, carries the same numbers and more models; one without a preset here opens as custom prices |
 | compache | Windows for questions, answers and retrieved text, 0, 1 or 3 pings, and on Claude the five-minute or the one-hour cache. The cheapest of up to 42 candidates on one set of threads that keeps the chosen share in view, priced on a second set |
 | Comparisons | One vocabulary of rules: cache lifetime, turns kept, retrieved text dropped, shrunk or cleared, summaries, pings. [Where each tool's come from](comparisons.md) |
 | Fetching back | A turn needing one or more archived parts incurs one extra recovery call. A comparison pays when its tool would fetch again, and otherwise the text is missing |

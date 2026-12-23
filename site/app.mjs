@@ -9,7 +9,7 @@ import {isPolicy, readPolicy} from './policy.mjs';
 
 const $ = id => document.getElementById(id), form = $('scenario'), tip = $('tip');
 const KINDS = [['input', 'Questions'], ['retrieval', 'Retrieved text'], ['output', 'Answers']];
-const PRICES_CHECKED = '2026-11-20';
+const PRICES_CHECKED = '2026-12-23';
 // Why the planner sends no ping after a turn, in the page's words.
 const WHY_NO_PING = {'disabled': 'Keep-warm is off.', 'no pings allowed': 'This policy sends none.', 'ping interval is not positive': 'The ping lead is longer than the cache lifetime.', 'answer outlasts the ping interval': 'The answer is still running when the first ping is due.', 'prefix is below cache minimum': 'The request is too short to cache.',
   'the request leaves no room for a ping': 'The request leaves no room for one.', 'no modeled future return': 'No further turn is expected.', 'no positive expected value': 'No ping pays for itself.'};

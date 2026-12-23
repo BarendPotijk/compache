@@ -1,5 +1,6 @@
-// List prices in US dollars per million tokens and default cache rules, checked against the provider pages on 2026-11-20.
-// The package's price sheet, src/compache/models.json, carries the same numbers: models.test.mjs fails when the two drift apart.
+// List prices in US dollars per million tokens and default cache rules, checked against the provider pages on 2026-12-23.
+// The package's price sheet, src/compache/models.json, carries the same numbers for these, among its other models:
+// models.test.mjs fails when the two drift apart.
 // Cache lifetime is a modeled cutoff at the documented default, not a hit guarantee.
 const openai={context:1050000,maxInput:922000,writeMultiplier:1.25,longThreshold:272000,longInputMultiplier:2,longOutputMultiplier:1.5};
 const claude={context:1000000,maxInput:1000000,writeMultiplier:1.25,longThreshold:0,longInputMultiplier:1,longOutputMultiplier:1};
