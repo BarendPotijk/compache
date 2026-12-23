@@ -586,7 +586,7 @@ def main(args) -> int:
     elif args.watch:
         live = Live(record=kept)
     else:
-        live = Live(learn=Learner(folder))
+        live = Live(learn=Learner(folder, chats=False))
         live.recorder = kept
     begun = time.monotonic()
     logged, undo = _quiet(Path(folder))

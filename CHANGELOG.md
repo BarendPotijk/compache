@@ -4,7 +4,12 @@ What changed for people who use compache. Releases up to 0.15.4 are described by
 
 ## Unreleased
 
-Nothing yet.
+### Changed
+
+- Under `learn=`, a chat without tools was only recorded until its notes taught a policy. It now keeps its whole history and is cached from the first request, at the provider's default lifetime and without pings. After 200 calls in two or more conversations its pings and cache lifetime are fitted on its own returns. Where that fit prices a cache above none, because too few users come back while an entry lives, its requests go out as written from then on. Nothing is left out of a chat until notes say what later turns need (`sample=`). On Claude this puts a cache mark on requests that had none.
+- `compache wrap` goes on leaving an agent's requests without tools as written: its folder is marked so (`Learner(folder, chats=False)`), and `compache stats` and `compache learn` read that.
+- Under `learn=`, no pings are fitted for a chat on a model without a price sheet, as for an agent on one.
+- `compache stats` and `compache learn` say what a chat is given: the start, a fit of the caching alone, a fit with notes, or nothing.
 
 ## 0.16.0
 
