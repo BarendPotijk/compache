@@ -665,6 +665,18 @@ class Live:
         if pending is None and (conversation.agentic or conversation.left_alone):
             # What another model is asked beside is no turn of this one, whose cache is kept.
             return not scan.model or conversation.requested in (None, scan.model)
+        if (
+            self.learner is not None
+            and scan.tools
+            and pending is not None
+            and pending.index == len(turns)
+            and conversation.session is not None
+            and not conversation.agentic
+        ):
+            # Under a learner a chat's policy is not an agent's. A request that offers tools where
+            # a conversation without them stands, as after a host's request for a title, is an
+            # agent's that begins beside it.
+            return False
         if pending is None or pending.index != len(turns):
             return True
         # Whether this answers the calls that were made last.

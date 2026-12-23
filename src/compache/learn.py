@@ -1,10 +1,13 @@
 """A policy that keeps up with the traffic it is applied to.
 
 A `Learner` is a record folder and the policies fitted on it, one per model and
-kind of conversation. An agent's conversations start on what public runs taught,
-and a chat's are left as they are until labels teach a policy. It fits again in
-the background as the record grows. No text is kept, and nothing is asked of
-the user: the folder is all there is to it.
+kind of conversation. An agent's conversations start on what public runs taught.
+A chat's start with the whole history in view and cached. Its pings and its
+cache lifetime are fitted on its own returns, and where nobody returns in time
+for a cache to pay, its requests go out as written. Nothing is left out of a
+chat until labels say what later turns need. It fits again in the background
+as the record grows. No text is kept, and nothing is asked of the user: the
+folder is all there is to it.
 
     live = compache.Live(learn="compache-record")
 
@@ -39,7 +42,7 @@ from typing import Any, Callable
 from . import record
 from .agent import default_header
 from .api import Policy, fit
-from .defaults import default_policy
+from .defaults import default_policy, default_workload
 from .errors import ContractError
 from .models import cache_lifetimes, known_models, model_spec
 from .optimizer.contracts import ModelSpec, seconds
@@ -56,6 +59,9 @@ _GROWN = 1.5
 _MOST_CALLS = 20_000
 # One conversation in this many is left as the application wrote it.
 CONTROL_EVERY = 10
+# What state.json holds beside the policies: the keys whose header lives longer, and whether a
+# conversation without tools is a chat here.
+_BESIDE = ("lasting", "chats")
 
 
 # A model without a price sheet.
@@ -76,6 +82,27 @@ def _known(spec: ModelSpec) -> bool:
 def _named(spec: ModelSpec):
     """A model as `fit` takes it: by name where there is a price sheet, or by its spec."""
     return spec.model_id if _known(spec) else spec
+
+
+def _whole(spec: ModelSpec) -> Policy:
+    """A chat's policy before there is a fit: the whole history, cached as the provider does by default, no pings."""
+    # A fit wants threads to price. With one candidate, nothing of them is in what it decides.
+    threads, _ = default_workload(threads=2)
+    return fit(threads, model=_named(spec), agent=False, lifetimes=(), ping_counts=(0,))
+
+
+def _pays(policy: Policy, rows: list, spec: ModelSpec) -> bool:
+    """Whether these chats cost less with a cache than with none, as the fit prices them.
+
+    A request that nobody returns to while its entry lives pays for a write and reads nothing.
+    """
+    bare = replace(spec, read_multiplier=1.0, write_multiplier=1.0)
+    none = fit(rows, model=bare, agent=False, lifetimes=(), ping_counts=(0,))
+
+    def cost(fitted: Policy) -> float:
+        return fitted.artifact["solve"]["chosen"]["expected_cost"]
+
+    return cost(policy) < cost(none)
 
 
 def _asked(row: dict):
@@ -108,7 +135,11 @@ def _patiently(action: Callable[[], Any]) -> Any:
 
 
 class Learner:
-    """The policies a record teaches, for the models it has seen. Safe to share between threads."""
+    """The policies a record teaches, for the models it has seen. Safe to share between threads.
+
+    `chats=False` says that a conversation without tools is no chat here but one of an agent's
+    own requests beside its loop, to go out as written. The folder remembers it.
+    """
 
     def __init__(
         self,
@@ -116,6 +147,7 @@ class Learner:
         *,
         clock: Callable[[], float] = time.time,
         background: bool = True,
+        chats: bool | None = None,
     ):
         self.folder = Path(folder)
         self.clock, self.background = clock, background
@@ -125,6 +157,13 @@ class Learner:
         # How many conversations have begun, by key: those on record, then those of this process.
         self._begun: dict[str, int] | None = None
         self._state = self._read_state()
+        # Whether a conversation without tools is a chat. Behind an agent's launcher it is one of
+        # the agent's own requests beside its loop, and goes out as written until labels say more.
+        # The launcher says so, and the folder remembers for whoever reads it next.
+        kept = self._state.get("chats", True)
+        self.chats = kept if chats is None else chats
+        if self.chats != kept:
+            self._keep({"chats": self.chats})
         # When a request last went out, by key.
         self._opened: dict[str, float | None] = {}
         self._since = 0
@@ -230,7 +269,7 @@ class Learner:
         """The policy for a conversation that begins now, and whether it is left alone on purpose.
 
         `tools` says whether its requests offer the model any: an agent's do.
-        A conversation without starts with no policy until labels teach one.
+        A conversation without keeps its whole history until labels teach what to leave out.
         """
         found = self._key(model, tools)
         if found is None:
@@ -238,16 +277,7 @@ class Learner:
         key, spec = found
         with self._lock:
             if key not in self._policies:
-                policy = self._load(key)
-                if policy is None and tools:
-                    policy = default_policy(_named(spec), agent=True)
-                    # Whether its header is to live longer shows as it is used.
-                    artifact = dict(policy.artifact)
-                    artifact.pop("header_spec", None)
-                    if not _known(spec):
-                        artifact["recipe"] = {**artifact["recipe"], "tool_pings": 0}
-                    policy = Policy(artifact)
-                self._policies[key] = policy
+                self._policies[key] = self._first(key, spec, tools)
             policy = self._policies[key]
             if policy is None:
                 return None, False
@@ -259,6 +289,24 @@ class Learner:
                 self._begun = self._on_record()
             begun = self._begun[key] = self._begun.get(key, 0) + 1
         return (None, True) if begun % CONTROL_EVERY == 0 else (policy, False)
+
+    def _first(self, key: str, spec: ModelSpec, tools: bool) -> Policy | None:
+        """What a model's conversations go by in this process: the fit on file, or what comes before one."""
+        policy = self._load(key)
+        if tools:
+            if policy is None:
+                policy = default_policy(_named(spec), agent=True)
+                # Whether its header is to live longer shows as it is used.
+                artifact = dict(policy.artifact)
+                artifact.pop("header_spec", None)
+                if not _known(spec):
+                    artifact["recipe"] = {**artifact["recipe"], "tool_pings": 0}
+                policy = Policy(artifact)
+            return policy
+        if policy is not None or not self.chats:
+            return policy
+        # Where no cache pays, as the last fit found, a chat goes out as written.
+        return None if (self._state.get(key) or {}).get("alone") else _whole(spec)
 
     def _last_call(self, key: str) -> float | None:
         """When the record last saw a call of a model."""
@@ -318,7 +366,7 @@ class Learner:
     @property
     def fitted(self) -> list[str]:
         """The policies that were fitted on the record, by model and kind."""
-        return sorted(key for key in self._state if key != "lasting")
+        return sorted(key for key in self._state if key not in _BESIDE)
 
     def fitted_on(self, model, tools: bool = True) -> dict | None:
         """On how much a model's policy was fitted and when, or None while it is the default."""
@@ -398,23 +446,38 @@ class Learner:
         names = {row["thread_id"] for row in kept}
         mine = [row for row in labels if row["thread_id"] in names]
         asked = [row for row in mine if row["run"] > 1]
-        if not agentic and not asked:
-            # Without labels nothing can be left out, and a chat is given nothing else here.
+        if not agentic and (len(kept) < 2 or not (asked or self.chats)):
+            # A chat's fit prices each conversation by the returns of the others. And beside an
+            # agent's loop, nothing is fitted on requests without tools until labels are there.
             return
         # Where a cache's lifetime is a guess, nothing is paid to keep one alive.
-        more: dict[str, Any] = {"pings": _known(spec)} if agentic else {}
-        policy = fit(kept, mine, model=_named(spec), agent=agentic, **more)
-        text = json.dumps(policy.artifact, ensure_ascii=False)
-        self._write(f"{key}.json", text)
-        summary = policy.summary
+        more: dict[str, Any] = {}
+        if agentic:
+            more["pings"] = _known(spec)
+        elif not _known(spec):
+            more["ping_counts"] = (0,)
+        # Without labels a chat's fit leaves nothing out: it chooses the pings and the lifetime.
+        fitted = fit(kept, mine, model=_named(spec), agent=agentic, **more)
+        policy: Policy | None = fitted
         entry = {
             "at": round(self.clock(), 3),
             # What the fit used: the newest that load, up to `_MOST_CALLS`.
             "calls": held,
             "threads": len(kept),
             "recorded": calls,
-            "saving": summary["saving"],
+            "saving": fitted.summary["saving"],
         }
+        if not agentic:
+            # Turns after a conversation's first that say what they needed. With none, the
+            # caching alone was fitted, and that is applied only where a cache pays.
+            entry["labelled"] = len(asked)
+            if not asked and not _pays(fitted, kept, spec):
+                policy = None
+                entry.update(saving=None, alone=True)
+        if policy is None:
+            (self.folder / "policies" / f"{key}.json").unlink(missing_ok=True)
+        else:
+            self._write(f"{key}.json", json.dumps(policy.artifact, ensure_ascii=False))
         with self._lock:
             self._keep({key: entry})
             self._policies[key] = policy

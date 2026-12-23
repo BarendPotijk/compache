@@ -870,6 +870,30 @@ def _line(folders) -> str:
     return stats.line(stats.savings(rows))
 
 
+def _of_chats(model: str, fitted: dict | None, chats: bool) -> list[str]:
+    """What `stats` says of a model's conversations without tools, in a learner's folder."""
+    if fitted and fitted.get("alone"):
+        return [
+            f"  chats with {model}: sent as written. On {fitted['calls']:,} of your calls a cache "
+            "would cost more than none: too few come back while it lives"
+        ]
+    if fitted:
+        said = f"fitted on {fitted['calls']:,} of your calls"
+    elif chats:
+        said = f"everything in view and cached, until there are {FIRST_CALLS} calls to fit on"
+    else:
+        # Beside an agent's loop these are the agent's own requests, and go out as written.
+        return []
+    lines = [f"  policy for chats with {model}: {said}"]
+    # A policy fitted before `labelled` was kept had labels: nothing else was fitted.
+    if not (fitted.get("labelled", 1) if fitted else 0):
+        lines.append(
+            "    Nothing is left out of a chat until notes say what later turns need: "
+            "`sample=0.1` has them written"
+        )
+    return lines
+
+
 def _stats(args):
     folders = [_of_agent(f) for f in args.folder]
     folders = folders or sorted(f.parent for f in home().glob("*/calls.jsonl"))
@@ -903,12 +927,7 @@ def _stats(args):
                 )
             if begun["chat"]:
                 fitted = chats[model] = learner.fitted_on(requested, tools=False)
-                said.append(
-                    f"  policy for chats with {model}: fitted on {fitted['calls']:,} of your calls"
-                    if fitted
-                    else f"  chats with {model}: left as they are until {FIRST_CALLS} calls and "
-                    "their notes are on record. `sample=0.1` on the wrapper has notes written"
-                )
+                said += _of_chats(model, fitted, learner.chats)
         found[str(folder)] = {
             **report,
             "policies": policies,
@@ -937,10 +956,14 @@ def _learn(args):
     before = dict(learner._state)
     learner.refit(wait=True)
     new = {
-        k: v for k, v in learner._state.items() if k != "lasting" and before.get(k) != v
+        key: learner._state[key]
+        for key in learner.fitted
+        if before.get(key) != learner._state[key]
     }
     fitted = [
-        f"Fitted {key} on {entry['calls']:,} calls"
+        f"{key} goes out as written: on {entry['calls']:,} calls a cache would cost more than none."
+        if entry.get("alone")
+        else f"Fitted {key} on {entry['calls']:,} calls"
         + (
             "."
             if entry["saving"] is None

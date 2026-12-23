@@ -16,9 +16,9 @@ from compache import learn
 from compache.cli import main
 from compache.learn import Learner
 from compache.record import Recorder, load
-from fakes import FakeModel, noticed
+from fakes import FakeModel, marks, noticed
 from test_agent_live import Agent, Chat, Claude, Gemini, worker
-from test_live import Clock
+from test_live import ChatApp, Clock, passage
 
 MODEL = "claude-haiku-5-5"
 
@@ -104,12 +104,163 @@ class LearnerTests(unittest.TestCase):
             known = [t["runs"][0]["steps"][-1]["needs"] is not None for t in threads]
             self.assertEqual(sum(known), 1)
 
-    def test_a_conversation_without_tools_is_only_recorded_until_labels_teach_one(self):
+    def test_a_chat_starts_whole_and_cached_and_nothing_else(self):
         with tempfile.TemporaryDirectory() as folder:
-            learner = Learner(folder)
-            self.assertIsNone(learner.policy(MODEL, False))
+            begun = Learner(folder).policy(MODEL, False)
+            self.assertFalse(begun.agentic)
+            self.assertIsNone(begun.recipe)
+            self.assertEqual((begun.max_pings, begun.cache_lifetime), (0, None))
+            live = compache.Live(learn=folder)
+            model = FakeModel()
+            app = ChatApp(live, model, thread="one", name=MODEL, tools=False)
+            for n in range(1, 5):
+                app.turn(f"Question {n}? {passage(n)}")
+            for n, sent in enumerate(model.bodies, 1):
+                # The end of the conversation is marked for the cache, at the provider's default.
+                self.assertEqual(marks(sent), 1)
+                self.assertNotIn("ttl", json.dumps(sent))
+                self.assertNotIn("tools", sent)
+                # The instructions, every question and every answer so far.
+                self.assertEqual(len(sent["messages"]), 2 * n)
+                self.assertFalse(noticed(sent["messages"]))
+            self.assertGreater(live.tokens["cache_read"], 0)
+            self.assertEqual(live.tokens["left_out"], 0)
+            self.assertEqual(live.stats["pings"], 0)
 
-    def test_stats_do_not_say_a_chat_has_the_default_policy(self):
+    def test_a_chat_on_a_model_that_caches_by_itself_goes_out_as_written(self):
+        for name in ("gpt-6-luna", "maker/some-model"):
+            with tempfile.TemporaryDirectory() as folder:
+                live = compache.Live(learn=folder)
+                model = FakeModel()
+                app = ChatApp(live, model, thread="one", name=name, tools=False)
+                for n in range(1, 4):
+                    app.turn(f"Question {n}? {passage(n)}")
+                for n, sent in enumerate(model.bodies, 1):
+                    written = {"model": name, "messages": app.messages[: 2 * n]}
+                    self.assertEqual(sent, written, name)
+
+    def test_a_chat_s_caching_is_fitted_on_its_own_returns_without_labels(self):
+        for away, pings, lifetime in ((60, 0, None), (400, 1, None), (1200, 0, 3600)):
+            clock = Clock()
+            with tempfile.TemporaryDirectory() as folder:
+                learner = Learner(folder, clock=clock, background=False)
+                live = compache.Live(learn=learner, clock=clock)
+                model = FakeModel(clock=clock)
+                for chat in range(26):
+                    name = f"chat-{chat}"
+                    app = ChatApp(live, model, thread=name, name=MODEL, tools=False)
+                    for n in range(1, 9):
+                        clock.at += away if n > 1 else 4_000
+                        app.turn(f"Question {n}? {passage(n)}")
+                    self.assertEqual(live.stats["stood_down"], 0)
+                found = learner.fitted_on(MODEL, tools=False)
+                self.assertEqual((found["calls"], found["labelled"]), (200, 0))
+                fitted = learner.policy(MODEL, False)
+                self.assertIsNone(fitted.recipe, "nothing is left out without labels")
+                self.assertEqual(
+                    (fitted.max_pings, fitted.cache_lifetime), (pings, lifetime), away
+                )
+                # The chat that began after the fit is the first to go by it.
+                asked = "1h" in json.dumps(model.bodies[-1])
+                self.assertEqual(asked, lifetime == 3600, away)
+                self.assertEqual(live.tokens["left_out"], 0)
+
+    def test_a_chat_on_a_model_without_a_price_sheet_is_fitted_no_pings(self):
+        """Half of its users are back after a minute and half after seven: a ping would bridge those."""
+        for name, pings in ((MODEL, 1), ("maker/some-model", 0)):
+            clock = Clock()
+            with tempfile.TemporaryDirectory() as folder:
+                learner = Learner(folder, clock=clock, background=False)
+                live = compache.Live(learn=learner, clock=clock)
+                for chat in range(26):
+                    app = ChatApp(
+                        live,
+                        FakeModel(clock=clock),
+                        name=name,
+                        tools=False,
+                        thread=f"chat-{chat}",
+                    )
+                    for n in range(1, 9):
+                        clock.at += (60 if n % 2 else 400) if n > 1 else 4_000
+                        app.turn(f"Question {n}? {passage(n)}")
+                fitted = learner.policy(name, False)
+                self.assertEqual(
+                    (fitted.max_pings, fitted.cache_lifetime), (pings, None)
+                )
+
+    def test_requests_nobody_returns_to_go_out_as_written_once_that_shows(self):
+        """A cache mark on a request that is never followed up pays for a write and reads nothing."""
+        clock = Clock()
+        with tempfile.TemporaryDirectory() as folder:
+            learner = Learner(folder, clock=clock, background=False)
+            live = compache.Live(learn=learner, clock=clock)
+            model = FakeModel(clock=clock)
+            for chat in range(205):
+                clock.at += 600
+                name = f"chat-{chat}"
+                app = ChatApp(live, model, thread=name, name=MODEL, tools=False)
+                app.turn(f"Question? {passage(chat)}")
+            marked = [marks(sent) for sent in model.bodies]
+            self.assertEqual(marked, [1] * 200 + [0] * 5)
+            found = learner.fitted_on(MODEL, tools=False)
+            self.assertEqual((found["alone"], found["saving"]), (True, None))
+            self.assertFalse(
+                (Path(folder) / "policies" / f"{MODEL}.chat.json").exists()
+            )
+            # So it is for the next process, and it says so.
+            self.assertIsNone(Learner(folder).policy(MODEL, False))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                main(["stats", folder])
+            self.assertIn(
+                f"chats with {MODEL}: sent as written. On 200", out.getvalue()
+            )
+
+    def test_beside_an_agent_s_loop_a_request_without_tools_is_no_chat(self):
+        """The launcher of an agent says so, and the folder remembers it for `stats` and `learn`."""
+        clock = Clock()
+        with tempfile.TemporaryDirectory() as folder:
+            learner = Learner(folder, clock=clock, background=False, chats=False)
+            live = compache.Live(learn=learner, clock=clock)
+            model = FakeModel(clock=clock)
+            for chat in range(26):
+                name = f"chat-{chat}"
+                app = ChatApp(live, model, thread=name, name=MODEL, tools=False)
+                for n in range(1, 9):
+                    clock.at += 60 if n > 1 else 4_000
+                    app.turn(f"Question {n}? {passage(n)}")
+            self.assertEqual({marks(sent) for sent in model.bodies}, {0})
+            self.assertEqual(learner.fitted, [])
+            self.assertIsNone(learner.policy(MODEL, False))
+            again = Learner(folder, background=False)
+            self.assertFalse(again.chats)
+            again.refit(wait=True)
+            self.assertEqual(again.fitted, [])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                main(["stats", folder])
+                main(["learn", folder])
+            self.assertNotIn("chats with", out.getvalue())
+            self.assertIn("Nothing has grown enough", out.getvalue())
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertTrue(Learner(folder).chats)
+            self.assertFalse((Path(folder) / "policies" / "state.json").exists())
+
+    def test_one_long_chat_is_not_enough_to_fit_on(self):
+        clock = Clock()
+        with tempfile.TemporaryDirectory() as folder:
+            learner = Learner(folder, clock=clock, background=False)
+            live = compache.Live(learn=learner, clock=clock)
+            app = ChatApp(
+                live, FakeModel(clock=clock), thread="one", name=MODEL, tools=False
+            )
+            with self.assertNoLogs("compache", level="WARNING"):
+                for n in range(1, 211):
+                    clock.at += 30
+                    app.turn(f"Question {n}?")
+            self.assertEqual(learner.fitted, [])
+
+    def test_stats_say_what_a_chat_is_given(self):
         class Plain(Haiku):
             def body(self, stream):
                 return {k: v for k, v in super().body(stream).items() if k != "tools"}
@@ -126,15 +277,37 @@ class LearnerTests(unittest.TestCase):
                 Agent(live, Plain(), FakeModel(worker(0))).run(f"Question {k}")
             self.assertEqual(Learner(folder).begun(MODEL), {"agent": 0, "chat": 3})
             text = said(folder)
-            self.assertIn(f"chats with {MODEL}: left as they are until 200 calls", text)
-            self.assertIn("sample=0.1", text)
+            self.assertIn(
+                f"policy for chats with {MODEL}: everything in view and cached, until there are 200",
+                text,
+            )
+            self.assertIn("Nothing is left out of a chat until notes", text)
             self.assertNotIn("the default", text)
             # An agent on the same model has its default, and the chats are still told apart.
             Agent(live, Haiku(), FakeModel(worker(2))).run("Read two files")
             self.assertEqual(Learner(folder).begun(MODEL), {"agent": 1, "chat": 3})
             text = said(folder)
             self.assertIn(f"policy for {MODEL}: the default, until", text)
-            self.assertIn(f"chats with {MODEL}: left as they are", text)
+            self.assertIn(f"policy for chats with {MODEL}: everything in view", text)
+            # Once fitted, on the caching alone or with labels.
+            state = Path(folder) / "policies" / "state.json"
+            entry = {
+                "at": 1.0,
+                "calls": 240,
+                "threads": 30,
+                "recorded": 240,
+                "saving": 0.2,
+            }
+            state.write_text(json.dumps({f"{MODEL}.chat": {**entry, "labelled": 0}}))
+            text = said(folder)
+            self.assertIn(
+                f"policy for chats with {MODEL}: fitted on 240 of your calls", text
+            )
+            self.assertIn("Nothing is left out of a chat until notes", text)
+            state.write_text(json.dumps({f"{MODEL}.chat": {**entry, "labelled": 31}}))
+            self.assertNotIn("Nothing is left out", said(folder))
+            state.write_text(json.dumps({f"{MODEL}.chat": entry}))
+            self.assertNotIn("Nothing is left out", said(folder))
 
     def test_a_model_without_a_price_sheet_is_trimmed_at_what_most_charge(self):
         class Other(Chat):

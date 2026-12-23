@@ -21,6 +21,7 @@ from unittest import mock
 import compache
 from compache import doctor, launch, places, proxy
 from compache.cli import main
+from compache.learn import Learner
 from compache.proxy import _decoded, serve as proxied
 from compache.record import load, load_calls, thread_name
 from fakes import FakeModel, serve
@@ -996,6 +997,8 @@ class RunTests(Wrapped):
         status, out = self.ask("stats")
         self.assertIn("41 calls in 1 conversation", out)
         self.assertIn("the default, until there are 200 calls", out)
+        # Requests without tools are the agent's own beside its loop, not chats to give a policy.
+        self.assertFalse(Learner(folder).chats)
         status, out = self.ask("stats", "--json")
         self.assertEqual(
             json.loads(out)[str(folder)]["models"]["claude-haiku-5-5"]["calls"], 41
