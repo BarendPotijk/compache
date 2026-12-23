@@ -18,7 +18,7 @@ from .labels import build_packet, label_index
 from .launch import AGENTS, home
 from .launch import main as run_agent
 from .learn import FIRST_CALLS, Learner
-from .models import _sheet, known_models
+from .models import _sheet
 from .optimizer.contracts import ModelSpec
 from .profile import history_resent, measure, profile
 from .proxy import main as run_proxy
@@ -28,6 +28,14 @@ from .threads import load_threads, read_jsonl
 from .transcripts import AGENTS as TRANSCRIPTS
 from .transcripts import imported
 from .transcripts import pull as pull_sessions
+
+
+_A_MODEL = (
+    "A model on the price sheet, such as claude-sonnet-5-6 (`compache models` lists them), "
+    "or a JSON file of model spec fields"
+)
+# How many labelled turns settled a chat's cut in the live runs: benchmarks/live/README.md.
+_SETTLED = 60
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -49,8 +57,7 @@ def _parser() -> argparse.ArgumentParser:
         if model:
             sub.add_argument(
                 "--model",
-                help=f"A known model ({', '.join(known_models())}) or a JSON file of model spec fields. "
-                "Left out, the model the threads record",
+                help=f"{_A_MODEL}. Left out, the model the threads record",
             )
             sub.add_argument(
                 "--system-prompt", type=Path, help="Text file with the system prompt"
@@ -176,7 +183,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument(
         "--model",
         required=True,
-        help=f"A known model ({', '.join(known_models())}) or a JSON file of model spec fields",
+        help=_A_MODEL,
     )
     sub.add_argument(
         "--agent",
@@ -356,6 +363,7 @@ def _fit(args):
             "",
             policy.describe(),
             *_trimmed(resent),
+            *_unlabelled(policy),
             "",
             f"Wrote {args.output}",
         ]
@@ -459,6 +467,25 @@ def _replayed_agent(report) -> str:
         )
     lines.append(f"{report['pings']:,} keep-warm pings sent.")
     return "\n".join(lines)
+
+
+def _unlabelled(policy) -> list[str]:
+    """Where labels come from, for a chat whose fit left nothing out and had few to go by."""
+    summary = policy.summary
+    labelled = 0 if policy.agentic else summary["labelled_turns"]
+    if policy.agentic or policy.recipe is not None or labelled >= _SETTLED:
+        return []
+    return [
+        "",
+        (
+            f"Only {labelled:,} of its {summary['turns']:,} turns are labelled. "
+            if labelled
+            else ""
+        )
+        + f"In the live runs a cut settled at about {_SETTLED} labelled turns. "
+        "`compache.wrap(client, record=folder, sample=0.1)` has them written as the app runs, "
+        "and `compache packets` prepares an export for labelling.",
+    ]
 
 
 def _trimmed(resent) -> list[str]:
@@ -860,15 +887,33 @@ def _stats(args):
         learner = Learner(folder) if (folder / "policies").is_dir() else None
         said = stats.lines(report)
         policies = {}
+        chats = {}
         for model in report["models"] if learner is not None else ():
-            fitted = learner.fitted_on(report["models"][model]["requested"])
+            requested = report["models"][model]["requested"]
+            begun = learner.begun(requested)
+            fitted = learner.fitted_on(requested)
             policies[model] = fitted
-            said.append(
-                f"  policy for {model}: fitted on {fitted['calls']:,} of your calls"
-                if fitted
-                else f"  policy for {model}: the default, until there are {FIRST_CALLS} calls to fit on"
-            )
-        found[str(folder)] = {**report, "policies": policies}
+            if fitted:
+                said.append(
+                    f"  policy for {model}: fitted on {fitted['calls']:,} of your calls"
+                )
+            elif begun["agent"] or not begun["chat"]:
+                said.append(
+                    f"  policy for {model}: the default, until there are {FIRST_CALLS} calls to fit on"
+                )
+            if begun["chat"]:
+                fitted = chats[model] = learner.fitted_on(requested, tools=False)
+                said.append(
+                    f"  policy for chats with {model}: fitted on {fitted['calls']:,} of your calls"
+                    if fitted
+                    else f"  chats with {model}: left as they are until {FIRST_CALLS} calls and "
+                    "their notes are on record. `sample=0.1` on the wrapper has notes written"
+                )
+        found[str(folder)] = {
+            **report,
+            "policies": policies,
+            **({"chat_policies": chats} if chats else {}),
+        }
         text += [f"{folder.name}:", *said, ""]
     return found, "\n".join(text[:-1])
 
@@ -940,7 +985,12 @@ _COMMANDS = {
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    if not (sys.argv[1:] if argv is None else argv):
+        # Nothing was asked: the commands, and the status of a call that names none.
+        parser.print_help(sys.stderr)
+        return 2
+    args = parser.parse_args(argv)
     if args.command in ("proxy", "wrap"):
         # These print as they run and return an exit status. The others return a result to print.
         try:

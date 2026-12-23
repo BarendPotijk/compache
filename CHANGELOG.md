@@ -4,8 +4,13 @@ What changed for people who use compache. Releases up to 0.15.4 are described by
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.16.0
+
 ### Added
 
+- Price sheets for 17 more models, 24 in all: Claude Sonnet 5.6, Opus 5.6, Mythos 5.2, Fable 5.1, Mythos 5.1, Fable 5, Mythos 5, Opus 5 and Sonnet 5, and GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Sol, GPT-6 Sol, GPT-6.1 Terra, GPT-5.6 Sol and GPT-5.6 Luna. `compache fit --model claude-sonnet-5-6` was an error, and under `learn=` such a model was trimmed at what most providers charge, with no pings and no longer cache. Every price was checked against the provider pages on 2026-12-23. `compache profile` opens the calculator at the list prices of a model it has no preset for.
 - Agent fits by tool: retention and keep-warm pings are fitted per batch of tools dispatched together. `compache.tool_group(names)` names a batch, `Session.replied(tool_names=...)` reports one, and `policy.recipe.wait_cap(group)` gives the pings allowed while it runs. Thread exports may carry `task_id` and, on a model step, `tool_names`. [Coding agents](docs/agents.md)
 - `compache pull codex` keeps a Codex subagent's session under its root task.
 - `stats["errors"]`, exported by the proxy as `compache_errors_total`: the times compache failed and left a request, or the rest of a conversation, without the policy. Each is logged with its traceback. A request that could not be read used to pass without a word, on the same counter as requests left alone by design.
@@ -14,6 +19,10 @@ What changed for people who use compache. Releases up to 0.15.4 are described by
 
 ### Changed
 
+- A name that adds a version number to a known model is not read as that model: `claude-opus-5-7` is not `claude-opus-5`. A date or a gateway's tag after the name still is. The error for a model without a price sheet names the newest known model of its line.
+- `compache` without a command prints its commands. `--model` help names one model and points to `compache models`.
+- `compache fit` on a chat that leaves nothing out and had few labels to go by says where labels come from.
+- `compache stats` on a learned record tells chats from agents. It said a chat without tools ran on the default policy, where it is left as written until its notes are on record. With `--json`, `chat_policies` holds what chats were fitted on.
 - A keep-warm ping is decided by the time at which it goes out. Pings go out one after another, and one that waited for the others until its cache had expired is no longer sent.
 - `compache.__version__` is read from the installed package. A source tree that was never installed reports `0+unknown`.
 - A wire dialect's `scan` raises `wire.LeftAlone`, not `ValueError`, for a conversation that the provider keeps.

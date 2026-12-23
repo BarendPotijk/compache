@@ -22,9 +22,12 @@ test('identical six-minute gap is warm for Luna and cold for Claude',()=>{
  assert.ok(a.ledger[1].cachedTokens>0);assert.equal(b.ledger[1].cachedTokens,0);
 });
 test('the calculator presets and the package price sheet agree on every number',()=>{
+ // The sheet holds more models than the calculator offers. One that names a preset is held to it here.
+ let more=0;
  const sheet=JSON.parse(readFileSync(new URL('../src/compache/models.json',import.meta.url),'utf8')), seen=new Set();
- assert.equal(sheet.checked,'2026-11-20');
+ assert.equal(sheet.checked,'2026-12-23');
  for(const [id,m] of Object.entries(sheet.models)) {
+  if(m.preset===undefined){assert.equal(presetKey(id),undefined,id);more++;continue;}
   const p=presets[m.preset];assert.ok(p,`${id} names the preset ${m.preset}, which the calculator does not have`);
   assert.ok(!seen.has(m.preset),`two models name the preset ${m.preset}`);seen.add(m.preset);
   assert.equal(p.id,id);assert.equal(presetKey(id),m.preset);assert.equal(presetKey(m.preset),m.preset);
@@ -37,6 +40,6 @@ test('the calculator presets and the package price sheet agree on every number',
   // What depends on the provider: the comparisons it has.
   assert.equal(p.anthropic,m.provider==='anthropic',id);
  }
- assert.deepEqual([...seen].sort(),Object.keys(presets).sort());
+ assert.deepEqual([...seen].sort(),Object.keys(presets).sort());assert.ok(more>0);
  assert.equal(presetKey('custom'),undefined);assert.equal(presetKey('claude-sonnet'),undefined);
 });

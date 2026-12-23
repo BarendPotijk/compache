@@ -20,7 +20,7 @@ from urllib.parse import urlencode
 
 from .errors import ContractError
 from .labels import label_index, normalize_label
-from .models import Model, model_spec, pricing
+from .models import Model, cache_lifetimes, model_spec, pricing
 from .optimizer.contracts import DEFAULT_MIN_RETENTION, seconds
 from .optimizer.demand import measure_cache_reads
 from .optimizer.parts import Source, placeholder
@@ -533,14 +533,20 @@ def workload(measured, spec, model, header_tokens, notes=None) -> tuple[str, dic
     if priced and priced.get("preset"):
         preset = priced["preset"]
     else:
-        # A model without a price sheet: prices relative to one dollar per million input tokens.
+        # A model the calculator has no preset for. With a price sheet its list prices go along,
+        # without one prices relative to one dollar per million input tokens.
         preset = "custom"
+        rate = priced["input_price_per_million"] if priced else 1.0
         scenario["model"] = {
-            "context": spec.context_tokens,
-            "maxInput": spec.context_tokens,
-            "inputRate": 1.0,
-            "cachedRate": spec.read_multiplier,
-            "outputRate": spec.output_multiplier,
+            "context": priced["context_tokens"] if priced else spec.context_tokens,
+            "maxInput": priced["max_input_tokens"] if priced else spec.context_tokens,
+            "inputRate": rate,
+            "cachedRate": priced["cache_read_price_per_million"]
+            if priced
+            else spec.read_multiplier,
+            "outputRate": priced["output_price_per_million"]
+            if priced
+            else spec.output_multiplier,
             "writeMultiplier": spec.write_multiplier,
             "longThreshold": spec.long_input_threshold or 0,
             "longInputMultiplier": spec.long_input_factor,
@@ -549,8 +555,16 @@ def workload(measured, spec, model, header_tokens, notes=None) -> tuple[str, dic
         scenario["ttlMinutes"] = spec.cache_ttl_seconds / 60
         scenario["cacheMinTokens"] = spec.cache_min_tokens
         scenario["cacheBlockTokens"] = spec.cache_block_tokens
+        longer = cache_lifetimes(model)
+        if longer:
+            # The longer cache its provider can be asked for, as the presets carry it.
+            scenario["longTtlMinutes"] = longer[-1].cache_ttl_seconds / 60
+            scenario["longWriteMultiplier"] = longer[-1].write_multiplier
+            scenario["anthropic"] = True
         notes.append(
-            "Custom model: prices are relative to $1 per million input tokens."
+            f"{priced['name']} at its list prices, checked on {priced['checked']}."
+            if priced
+            else "Custom model: prices are relative to $1 per million input tokens."
         )
     return preset, scenario
 

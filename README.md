@@ -138,7 +138,7 @@ What compache took off the bill of three users, played through each integration:
 | Google GenAI SDK | 20% | 35% | 40% |
 | First row, next to an app already on the 1-hour cache | 25% | 12% | 35% |
 
-Every integration runs the same code on the request, so the same conversations save the same. Two APIs cannot be asked for a cache lifetime, so the 1-hour cache that law's long breaks call for is out of reach there. Each number is an integration test on conversations the fit had not seen, with prompt caching on in both runs, against a stand-in provider that bills by Claude Sonnet 5.5's prices and cache rules. [The users, and how it is run](benchmarks/integrations/README.md)
+Every integration runs the same code on the request, so the same conversations save the same. On two APIs compache asks for no cache lifetime, so the 1-hour cache that law's long breaks call for is out of reach there. Each number is an integration test on conversations the fit had not seen, with prompt caching on in both runs, against a stand-in provider that bills by Claude Sonnet 5.5's prices and cache rules. [The users, and how it is run](benchmarks/integrations/README.md)
 
 ## Documentation
 

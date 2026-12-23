@@ -45,6 +45,20 @@ def known_models() -> tuple[str, ...]:
     return tuple(_sheet()["models"])
 
 
+# One more version number after a model's name makes it another model: "claude-opus-5-7" is not
+# "claude-opus-5". A date or a gateway's tag does not.
+_NEXT_VERSION = re.compile(r"[-.]\d{1,2}(?!\d)")
+_VERSIONS = re.compile(r"(?:[-.]\d+)+")
+
+
+def _is(spelled: str, model_id: str) -> bool:
+    """Whether a longer name is this model's: its ID, then a date or a tag."""
+    return any(
+        spelled.startswith(known) and not _NEXT_VERSION.match(spelled, len(known))
+        for known in (model_id, model_id.replace(".", "-"))
+    )
+
+
 def _lookup(name: str):
     models = _sheet()["models"]
     if name in models:
@@ -56,15 +70,20 @@ def _lookup(name: str):
     # or one that a gateway writes with a dot, such as "anthropic/claude-haiku-5.5".
     tail = name.rsplit("/", 1)[-1]
     for spelled in (tail, tail.replace(".", "-")):
-        matches = [
-            m
-            for m in models
-            if spelled.startswith(m) or spelled.startswith(m.replace(".", "-"))
-        ]
+        matches = [m for m in models if _is(spelled, m)]
         if matches:
             model_id = max(matches, key=len)
             return model_id, models[model_id]
     return None
+
+
+def _newest_of_line(name: str) -> str | None:
+    """The newest known model of a name's line: for "claude-sonnet-5-7", the newest Claude Sonnet."""
+    line = _VERSIONS.sub("", name.rsplit("/", 1)[-1])
+    known = [m for m in _sheet()["models"] if _VERSIONS.sub("", m) == line]
+    return max(
+        known, key=lambda m: tuple(int(n) for n in re.findall(r"\d+", m)), default=None
+    )
 
 
 def _from_sheet(model_id: str, entry: dict) -> ModelSpec:
@@ -122,8 +141,15 @@ def model_spec(model: Model) -> ModelSpec:
         found = _lookup(model.strip())
         if found is not None:
             return _from_sheet(*found)
+        newest = _newest_of_line(model.strip())
         raise ContractError(
-            f"no price sheet for model {model!r}. Known: {', '.join(known_models())}. "
+            f"no price sheet for model {model!r}. "
+            + (
+                f"The newest of its line with one is {newest}: name that one if it is priced the same. "
+                if newest
+                else ""
+            )
+            + "`compache models` lists the known ones. "
             "Pass a JSON file of model spec fields for any other model."
         )
     raise ContractError("model: expected a model name, a spec, or a path to one")

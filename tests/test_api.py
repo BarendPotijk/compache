@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import compache
 from compache.errors import ContractError
-from compache.models import model_spec, pricing
+from compache.models import cache_lifetimes, model_spec, pricing
 from compache.optimizer.contracts import ModelSpec
 from compache.learn import seconds
 from compache.threads import Thread, recorded, write_threads
@@ -778,6 +778,46 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(pricing("opus")["input_price_per_million"], 4.0)
         self.assertIsNone(pricing("model.json"))
 
+    def test_every_model_on_the_sheet_reads(self):
+        for name in compache.known_models():
+            spec = model_spec(name)
+            self.assertEqual(spec.model_id, name)
+            self.assertLess(0, spec.read_multiplier)
+            self.assertLess(spec.read_multiplier, 1)
+            self.assertLess(1, spec.output_multiplier)
+            # Claude can be asked for a longer cache, at a higher price to write.
+            longer = cache_lifetimes(name)
+            self.assertEqual(
+                [(s.cache_ttl_seconds, s.write_multiplier) for s in longer],
+                [(3600, 2.0)] if name.startswith("claude-") else [],
+                name,
+            )
+
+    def test_one_more_version_number_is_another_model(self):
+        # The sheet has "claude-opus-5" and "claude-opus-5-6", at different prices.
+        self.assertEqual(model_spec("claude-opus-5-20260201").model_id, "claude-opus-5")
+        self.assertEqual(model_spec("claude-opus-5@20260201").model_id, "claude-opus-5")
+        self.assertEqual(
+            model_spec("anthropic/claude-opus-5.6").model_id, "claude-opus-5-6"
+        )
+        self.assertEqual(model_spec("openai/gpt-6-3-astra").model_id, "gpt-6.3-astra")
+        self.assertEqual(model_spec("gpt-6-sol-2026-09-01").model_id, "gpt-6-sol")
+        for name, newest in (
+            ("claude-opus-5-7", "claude-opus-5-6"),
+            ("anthropic/claude-sonnet-6", "claude-sonnet-5-6"),
+            ("gpt-6.4-astra", "gpt-6.3-astra"),
+        ):
+            with self.assertRaisesRegex(
+                compache.ContractError,
+                f"no price sheet for model '{name}'.* is {newest}:",
+            ):
+                model_spec(name)
+            self.assertIsNone(pricing(name))
+        with self.assertRaisesRegex(
+            compache.ContractError, "'no-such-model'. `compache models` lists"
+        ):
+            model_spec("no-such-model")
+
     def test_custom_specs(self):
         self.assertIs(model_spec(SPEC), SPEC)
         self.assertEqual(model_spec(SPEC.to_dict()), SPEC)
@@ -856,6 +896,22 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(named, set(scenario))
         for key, value in scenario.items():
             self.assertEqual(query[key], [str(value)], key)
+
+    def test_profile_of_a_priced_model_the_calculator_has_no_preset_for(self):
+        result = compache.profile(threads(count=2), model="claude-sonnet-5-6")
+        scenario = result["calculator"]["scenario"]
+        self.assertEqual(result["calculator"]["model"], "custom")
+        self.assertEqual(
+            [scenario["model"][k] for k in ("inputRate", "cachedRate", "outputRate")],
+            [2.0, 0.1, 10.0],
+        )
+        self.assertEqual(
+            (scenario["ttlMinutes"], scenario["longTtlMinutes"], scenario["anthropic"]),
+            (5, 60, True),
+        )
+        self.assertIn("Claude Sonnet 5.6 at its list prices", " ".join(result["notes"]))
+        luna = compache.profile(threads(count=2), model="gpt-5.6-luna")
+        self.assertNotIn("anthropic", luna["calculator"]["scenario"])
 
     def test_profile_without_labels_or_price_sheet(self):
         result = compache.profile(threads(count=2), model=SPEC)

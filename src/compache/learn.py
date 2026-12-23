@@ -211,6 +211,17 @@ class Learner:
             pass
         return dict(counts)
 
+    def begun(self, model) -> dict[str, int]:
+        """How many of a model's conversations have begun: an agent's, and chats without tools."""
+        found = {}
+        with self._lock:
+            if self._begun is None:
+                self._begun = self._on_record()
+            for kind in ("agent", "chat"):
+                key = self._key(model, kind == "agent")
+                found[kind] = self._begun.get(key[0], 0) if key else 0
+        return found
+
     def policy(self, model, tools: bool) -> Policy | None:
         """The policy for a conversation that begins now, or None to leave it as it is."""
         return self.choose(model, tools)[0]
